@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Laixin additions: lunar time append & auto-compress entry -->
+    <string name="assistant_page_use_lunar_time">Append lunar date</string>
+    <string name="assistant_page_use_lunar_time_desc">Show the lunar date after the appended current time</string>
+    <string name="chat_page_auto_compress_state">Trigger %1$d · Keep %2$d</string>
+</resources>

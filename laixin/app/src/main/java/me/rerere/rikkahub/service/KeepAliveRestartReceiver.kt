@@ -1,0 +1,47 @@
+﻿/*
+ * 橘瓣 OrangeChat
+ * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
+ * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
+ */
+
+package me.rerere.rikkahub.service
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import android.util.Log
+
+/**
+ * 保活服务重启广播接收器。
+ *
+ * 当用户从最近任务列表划掉 App 时，KeepAliveService.onTaskRemoved 会发送
+ * [KeepAliveService.ACTION_RESTART_KEEP_ALIVE] 广播；本接收器捕获后重新拉起
+ * 前台服务，以提升在小米/华为/OPPO/vivo/荣耀等国产 ROM 上的后台存活率。
+ *
+ * 注意：部分深度定制的 ROM 可能限制后台自启动，建议用户同时把本 App 加入
+ * 系统电池优化白名单。
+ */
+class KeepAliveRestartReceiver : BroadcastReceiver() {
+
+    companion object {
+        private const val TAG = "KeepAliveRestartReceiver"
+    }
+
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action == KeepAliveService.ACTION_RESTART_KEEP_ALIVE) {
+            Log.d(TAG, "收到保活重启广播")
+            val pending = goAsync()
+            val koin = org.koin.core.context.GlobalContext.get()
+            koin.get<me.rerere.rikkahub.AppScope>().launch {
+                try {
+                    val store = koin.get<me.rerere.rikkahub.data.datastore.SettingsStore>()
+                    val settings = store.settingsFlowRaw.first()
+                    if (settings.keepAliveEnabled) KeepAliveService.start(context)
+                } catch (e: Exception) { Log.w(TAG, "后台服务恢复失败", e) }
+                finally { pending.finish() }
+            }
+        }
+    }
+}

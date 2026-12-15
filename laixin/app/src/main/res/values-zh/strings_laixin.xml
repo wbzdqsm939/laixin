@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 来信新增：时间后追加农历、自动压缩菜单项 -->
+    <string name="assistant_page_use_lunar_time">时间后追加农历</string>
+    <string name="assistant_page_use_lunar_time_desc">在追加的当前时间后面附上对应的农历日期</string>
+    <string name="chat_page_auto_compress_state">触发 %1$d 条 · 保留 %2$d 条</string>
+</resources>

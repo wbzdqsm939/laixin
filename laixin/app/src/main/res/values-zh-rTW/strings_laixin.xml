@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 來信新增：時間後附加農曆、自動壓縮選單項 -->
+    <string name="assistant_page_use_lunar_time">時間後附加農曆</string>
+    <string name="assistant_page_use_lunar_time_desc">在附加的目前時間後面附上對應的農曆日期</string>
+    <string name="chat_page_auto_compress_state">觸發 %1$d 條 · 保留 %2$d 條</string>
+</resources>

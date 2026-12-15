@@ -1,0 +1,3 @@
+import me.rerere.rikkahub.service.Recall;
+import java.util.*;
+class TestRecall {public static void main(String[] args){var r=Recall.INSTANCE;assert r.summary(" ","old")==null;assert r.summary("old","old")==null;assert r.summary("<<<SEGMENT>>>abc","old")==null;var p=r.summary("综合\n<<<SEGMENT>>>\n新增","old");assert p.getFirst().equals("综合");assert p.getSecond().equals("新增");String[] m={"第一次收到来信","今天下雨","芒果千层蛋糕","新鲜芒果"};assert r.select("还记得我们第一次收到来信吗",4,i->m[i]).get(0)==0;assert r.select("芒果千层",4,i->m[i]).equals(List.of(2,3));assert r.select("芒果",2,i->m[i]).isEmpty();assert r.select("无关内容",4,i->m[i]).isEmpty();System.out.println("9 checks passed");}}

@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -48,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import me.rerere.rikkahub.data.datastore.SettingsStore
+import org.koin.compose.koinInject
 import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import kotlinx.coroutines.Dispatchers
@@ -99,6 +101,9 @@ private fun WorkspaceTerminalContent(
     contentPadding: PaddingValues,
 ) {
     val context = LocalContext.current
+    val settingsStore: SettingsStore = koinInject()
+    val environment by settingsStore.settingsFlow.collectAsStateWithLifecycle()
+    val configuredEnvironment = environment.workspaceEnvironmentSettings.environmentVariables.associate { it.name to it.value }
     val terminalTextSizePx = with(LocalDensity.current) { 12.sp.roundToPx() }
     var finished by remember(root) { mutableStateOf(false) }
     var controlDown by remember(root) { mutableStateOf(false) }
@@ -118,6 +123,7 @@ private fun WorkspaceTerminalContent(
         initialValue = TerminalSessionUiState.Loading,
         root,
         sessionClient,
+        configuredEnvironment,
     ) {
         val current = root
         value = if (current == null) {
@@ -137,7 +143,7 @@ private fun WorkspaceTerminalContent(
                 TerminalSessionUiState.NotInstalled
             } else {
                 if (!isActive) return@produceState
-                val created = createWorkspaceTerminalSession(context, current, sessionClient)
+                val created = createWorkspaceTerminalSession(context, current, sessionClient, configuredEnvironment)
                 if (!isActive) {
                     created.finishIfRunning()
                     return@produceState

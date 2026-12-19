@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -21,6 +21,7 @@ class ProotShellRunner(
     private val nativeLibraryDir: File,
     private val extraBindMounts: List<WorkspaceBindMount> = emptyList(),
     private val patcher: RootfsPatcher = RootfsPatcher(),
+    private val environmentProvider: () -> Map<String, String> = { emptyMap() },
 ) : WorkspaceShellRunner {
     override fun execute(context: WorkspaceShellContext): WorkspaceCommandResult {
         if (!context.linuxDir.hasUsableRootfs()) {
@@ -57,6 +58,7 @@ class ProotShellRunner(
                 environment()["PROOT_LOADER"] = loader.absolutePath
                 environment()["PROOT_TMP_DIR"] = context.tempDir.absolutePath
                 environment()["TMPDIR"] = context.tempDir.absolutePath
+                environment().putAll(context.environment)
             }
             .start()
 
@@ -102,6 +104,17 @@ class ProotShellRunner(
             "TERM=xterm-256color",
             "LANG=C.UTF-8",
             "LC_ALL=C.UTF-8",
+        )
+        val configuredEnvironment = runCatching(environmentProvider).getOrDefault(emptyMap())
+        configuredEnvironment.forEach { (name, value) ->
+            if (name.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) &&
+                value.none { it.code == 0 || it == '\n' || it == '\r' } &&
+                name !in RESERVED_ENVIRONMENT_NAMES
+            ) {
+                command += "$name=$value"
+            }
+        }
+        command += listOf(
             "/bin/bash",
             "-l",
             "-c",
@@ -127,6 +140,7 @@ class ProotShellRunner(
         isDirectory && File(this, "bin/sh").isFile
 
     private companion object {
+        private val RESERVED_ENVIRONMENT_NAMES = setOf("HOME", "PATH", "TERM", "LANG", "LC_ALL", "USER", "SHELL")
         private const val PROOT_EXEC = "libproot_exec.so"
         private const val PROOT_LOADER = "libproot_loader.so"
         private const val WORKSPACE_DIR = "/workspace"

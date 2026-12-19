@@ -124,6 +124,7 @@ import me.rerere.rikkahub.ui.pages.extensions.SkillDetailPage
 import me.rerere.rikkahub.ui.pages.extensions.SkillsPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceDetailPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspacePage
+import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceEnvironmentPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalPage
 import me.rerere.rikkahub.ui.pages.favorite.FavoritePage
 import me.rerere.rikkahub.ui.pages.health.HealthPage
@@ -663,6 +664,10 @@ entry<Screen.Extensions> {
                                 WorkspacePage()
                             }
 
+                            entry<Screen.WorkspaceEnvironment> {
+                                WorkspaceEnvironmentPage()
+                            }
+
                             entry<Screen.WorkspaceDetail> { key ->
                                 WorkspaceDetailPage(key.id)
                             }
@@ -1067,6 +1072,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Workspaces : Screen
+
+    @Serializable
+    data object WorkspaceEnvironment : Screen
 
     @Serializable
     data class WorkspaceDetail(val id: String) : Screen

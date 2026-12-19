@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -25,14 +25,16 @@ data class WorkspaceShellContext(
     val workingDir: File,
     val timeoutMillis: Long,
     val stdin: ByteArray? = null,
+    val environment: Map<String, String> = emptyMap(),
 )
 
 class HostShellRunner : WorkspaceShellRunner {
     override fun execute(context: WorkspaceShellContext): WorkspaceCommandResult {
-        val process = ProcessBuilder(defaultShell(), "-c", context.command)
+        val processBuilder = ProcessBuilder(defaultShell(), "-c", context.command)
             .directory(context.workingDir)
             .redirectErrorStream(false)
-            .start()
+        processBuilder.environment().putAll(context.environment)
+        val process = processBuilder.start()
         return process.readResult(context.timeoutMillis, context.stdin)
     }
 

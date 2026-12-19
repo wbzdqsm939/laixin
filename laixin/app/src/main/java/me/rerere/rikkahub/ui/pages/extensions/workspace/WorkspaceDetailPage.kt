@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -46,6 +46,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
@@ -210,6 +212,7 @@ fun WorkspaceDetailPage(id: String) {
 
                 1 -> WorkspaceFilesPage(
                     state = state,
+                    onPreviewHtml = { vm.previewHtml(it) },
                     onSwitchArea = { vm.switchArea(it) },
                     onNavigateUp = { vm.navigateUp() },
                     onOpen = { vm.navigateTo(it.path) },
@@ -234,6 +237,69 @@ fun WorkspaceDetailPage(id: String) {
                         }
                     },
                 )
+            }
+        }
+    }
+
+    LaunchedEffect(state.errorMessage) {
+        state.errorMessage?.let {
+            toaster.show(it)
+            vm.consumeError()
+        }
+    }
+
+    if (state.previewContent != null) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { vm.clearHtmlPreview() },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
+                        androidx.compose.material3.TextButton(onClick = { vm.clearHtmlPreview() }) { Text(stringResource(R.string.workspace_html_preview_close)) }
+                    }
+                    key(state.previewPath) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { viewContext ->
+                            android.webkit.WebView(viewContext).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = false
+                                settings.allowFileAccess = false
+                                settings.allowContentAccess = false
+                                settings.blockNetworkLoads = true
+                                settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                                settings.javaScriptCanOpenWindowsAutomatically = false
+                                settings.setSupportMultipleWindows(false)
+                                isVerticalScrollBarEnabled = true
+                                isHorizontalScrollBarEnabled = true
+                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                webViewClient = object : android.webkit.WebViewClient() {
+                                    override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                                        val target = request?.url ?: return true
+                                        if (target.scheme == "about" || target.scheme == "data") return false
+                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, target)) }
+                                        return true
+                                    }
+                                }
+                                tag = state.previewContent
+                                loadDataWithBaseURL(null, state.previewContent ?: "", "text/html", "UTF-8", null)
+                            }
+                        },
+                        update = { webView ->
+                            val html = state.previewContent
+                            if (html != null) {
+                                val existing = webView.tag as? String
+                                if (existing != html) {
+                                    webView.tag = html
+                                    webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                                }
+                            }
+                        },
+                        onRelease = { it.destroy() },
+                    )
+                    }
+                }
             }
         }
     }
@@ -303,6 +369,7 @@ private fun WorkspaceBasicPage(
 @Composable
 private fun WorkspaceFilesPage(
     state: WorkspaceDetailState,
+    onPreviewHtml: (WorkspaceFileEntry) -> Unit,
     onSwitchArea: (WorkspaceStorageArea) -> Unit,
     onNavigateUp: () -> Unit,
     onOpen: (WorkspaceFileEntry) -> Unit,
@@ -360,6 +427,8 @@ private fun WorkspaceFilesPage(
                     onClick = {
                         if (entry.isDirectory) {
                             onOpen(entry)
+                        } else if (entry.name.substringAfterLast('.', "").lowercase() in setOf("html", "htm")) {
+                            onPreviewHtml(entry)
                         }
                     },
                     onDelete = { onDelete(entry) },

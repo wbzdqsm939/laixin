@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -261,12 +261,29 @@ private fun createShellTool(
             ?.times(1_000L)
             ?: WorkspaceManager.DEFAULT_COMMAND_TIMEOUT_MS
         val result = workspaceRepository.executeCommand(workspaceId, command, cwd, timeoutMillis)
+        val redactSecrets = runCatching {
+            getKoin().get<me.rerere.rikkahub.data.datastore.SettingsStore>()
+                .settingsFlow.value.workspaceEnvironmentSettings.redactEnvironmentValues
+        }.getOrDefault(true)
+        fun redact(text: String): String {
+            if (!redactSecrets) return text
+            var safe = text
+            runCatching {
+                val variables = getKoin().get<me.rerere.rikkahub.data.datastore.SettingsStore>()
+                    .settingsFlow.value.workspaceEnvironmentSettings.environmentVariables
+                variables.asSequence()
+                    .filter { it.value.isNotEmpty() }
+                    .sortedByDescending { it.value.length }
+                    .forEach { variable -> safe = safe.replace(variable.value, "[REDACTED:${variable.name}]") }
+            }
+            return safe
+        }
         listOf(
             UIMessagePart.Text(
                 buildJsonObject {
                     put("exitCode", result.exitCode)
-                    put("stdout", result.stdout)
-                    put("stderr", result.stderr)
+                    put("stdout", redact(result.stdout))
+                    put("stderr", redact(result.stderr))
                     put("timedOut", result.timedOut)
                     if (result.truncated) put("truncated", true)
                 }.toString()

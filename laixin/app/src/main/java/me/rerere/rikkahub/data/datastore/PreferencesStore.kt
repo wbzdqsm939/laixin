@@ -49,6 +49,7 @@ import me.rerere.rikkahub.data.model.MiniApp
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.Tag
+import me.rerere.rikkahub.data.model.WorkspaceEnvironmentSettings
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
 import me.rerere.rikkahub.ui.theme.PresetThemes
@@ -190,6 +191,7 @@ class SettingsStore(
 
         // 自动批准所有工具调用（懒人模式）
         val AUTO_APPROVE_ALL_TOOLS = booleanPreferencesKey("auto_approve_all_tools")
+        val WORKSPACE_ENVIRONMENT_SETTINGS = stringPreferencesKey("workspace_environment_settings")
     }
 
     private val dataStore = context.settingsStore
@@ -319,6 +321,10 @@ class SettingsStore(
                 forceConfirmToolCalls = preferences[FORCE_CONFIRM_TOOL_CALLS] != false,
                 workflowHeadlessBlockSensitive = preferences[WORKFLOW_HEADLESS_BLOCK_SENSITIVE] != false,
                 autoApproveAllTools = preferences[AUTO_APPROVE_ALL_TOOLS] == true,
+                workspaceEnvironmentSettings = preferences[WORKSPACE_ENVIRONMENT_SETTINGS]?.let {
+                    runCatching { JsonInstant.decodeFromString<WorkspaceEnvironmentSettings>(it) }
+                        .getOrElse { WorkspaceEnvironmentSettings() }
+                } ?: WorkspaceEnvironmentSettings(),
             )
         }
         .map {
@@ -503,6 +509,7 @@ class SettingsStore(
             preferences[FORCE_CONFIRM_TOOL_CALLS] = settings.forceConfirmToolCalls
             preferences[WORKFLOW_HEADLESS_BLOCK_SENSITIVE] = settings.workflowHeadlessBlockSensitive
             preferences[AUTO_APPROVE_ALL_TOOLS] = settings.autoApproveAllTools
+            preferences[WORKSPACE_ENVIRONMENT_SETTINGS] = JsonInstant.encodeToString(settings.workspaceEnvironmentSettings)
         }
     }
 
@@ -643,6 +650,7 @@ data class Settings(
     val forceConfirmToolCalls: Boolean = true,
     val workflowHeadlessBlockSensitive: Boolean = true,
     val autoApproveAllTools: Boolean = false,
+    val workspaceEnvironmentSettings: WorkspaceEnvironmentSettings = WorkspaceEnvironmentSettings(),
 ) {
     companion object {
         // 构造一个用于初始化的settings, 但它不能用于保存，防止使用初始值存储

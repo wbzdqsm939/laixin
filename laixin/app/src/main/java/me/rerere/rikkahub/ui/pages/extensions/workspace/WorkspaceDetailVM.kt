@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -30,6 +30,7 @@ import java.io.InputStream
 import java.io.OutputStream
 
 private const val TAG = "WorkspaceDetailVM"
+private const val MAX_HTML_PREVIEW_BYTES = 2L * 1024 * 1024
 
 data class WorkspaceDetailState(
     val workspace: WorkspaceEntity? = null,
@@ -40,6 +41,8 @@ data class WorkspaceDetailState(
     val installing: Boolean = false,
     val installProgress: RootfsInstallProgress? = null,
     val errorMessage: String? = null,
+    val previewPath: String? = null,
+    val previewContent: String? = null,
 ) {
     val shellStatus: WorkspaceShellStatus
         get() = runCatching {
@@ -137,6 +140,30 @@ class WorkspaceDetailVM(
                 }
             )
         }
+    }
+
+    fun previewHtml(entry: WorkspaceFileEntry) {
+        val workspace = _state.value.workspace ?: return
+        if (entry.isDirectory || entry.name.substringAfterLast('.', "").lowercase() !in setOf("html", "htm")) return
+        viewModelScope.launch {
+            _state.value = _state.value.copy(filesLoading = true, errorMessage = null)
+            val result = runCatching {
+                val size = repository.fileSize(workspace.id, _state.value.area, entry.path)
+                require(size <= MAX_HTML_PREVIEW_BYTES) { "HTML file is too large to preview (${size / 1024} KB). Export it to a browser instead." }
+                require(size >= 0L) { "HTML file size is invalid." }
+                val buffer = java.io.ByteArrayOutputStream(size.toInt())
+                repository.exportFile(workspace.id, _state.value.area, entry.path, buffer)
+                buffer.toString(Charsets.UTF_8.name())
+            }
+            _state.value = result.fold(
+                onSuccess = { _state.value.copy(filesLoading = false, previewPath = entry.path, previewContent = it) },
+                onFailure = { _state.value.copy(filesLoading = false, errorMessage = it.message) },
+            )
+        }
+    }
+
+    fun clearHtmlPreview() {
+        _state.value = _state.value.copy(previewPath = null, previewContent = null)
     }
 
     fun deleteFile(entry: WorkspaceFileEntry) {

@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -45,6 +45,7 @@ internal fun createWorkspaceTerminalSession(
     context: Context,
     root: String,
     client: TerminalSessionClient,
+    configuredEnvironment: Map<String, String> = emptyMap(),
 ): TerminalSession {
     val appContext = context.applicationContext
     val workspaceDir = File(File(appContext.filesDir, "workspaces"), root)
@@ -88,8 +89,16 @@ internal fun createWorkspaceTerminalSession(
         "LC_ALL=C.UTF-8",
         "USER=root",
         "SHELL=/bin/bash",
-        "/bin/bash",
     )
+    configuredEnvironment.forEach { (name, value) ->
+        if (name.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) &&
+            value.none { it.code == 0 || it == '\n' || it == '\r' } &&
+            name !in setOf("HOME", "PATH", "TERM", "LANG", "LC_ALL", "USER", "SHELL")
+        ) {
+            args += "$name=$value"
+        }
+    }
+    args += "/bin/bash"
 
     val env = arrayOf(
         "PROOT_LOADER=${loader.absolutePath}",

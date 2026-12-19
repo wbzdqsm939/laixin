@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -66,6 +66,12 @@ val repositoryModule = module {
                         target = "/upload",
                     ),
                 ),
+                environmentProvider = {
+                    runCatching {
+                        val preferences = get<me.rerere.rikkahub.data.datastore.SettingsStore>().settingsFlow.value.workspaceEnvironmentSettings
+                        preferences.environmentVariables.associate { it.name to it.value }
+                    }.getOrDefault(emptyMap())
+                },
             )
         )
     }

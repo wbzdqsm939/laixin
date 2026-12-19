@@ -386,6 +386,8 @@
   <string name="extensions_page_agent_skills_desc">Manage skill packages for AI to load on demand</string>
   <string name="extensions_page_workspace">Workspace</string>
   <string name="extensions_page_workspace_desc">Sandboxed Linux file area &amp; shell tools for assistants</string>
+  <string name="setting_page_workspace_title">Workspace &amp; Environment</string>
+  <string name="setting_page_workspace_desc">Manage AI project files and Linux runtime environments</string>
   <string name="assistant_page_workspace_binding">Workspace Binding</string>
   <string name="assistant_page_workspace_binding_desc">Bind a workspace to enable file/shell tools for this assistant</string>
   <string name="workspace_no_binding">No binding</string>

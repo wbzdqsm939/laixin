@@ -85,7 +85,14 @@ import org.koin.core.parameter.parametersOf
 import kotlin.uuid.Uuid
 
 @Composable
-fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, autoStartVoice: Boolean = false) {
+fun ChatPage(
+    id: Uuid,
+    text: String?,
+    files: List<Uri>,
+    nodeId: Uuid? = null,
+    autoStartVoice: Boolean = false,
+    workTicket: String? = null,
+) {
     val vm: ChatVM = koinViewModel(
         parameters = {
             parametersOf(id.toString())
@@ -130,7 +137,7 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
     val inputState = vm.inputState
 
     // 初始化输入状态（处理传入的 files 和 text 参数）
-    LaunchedEffect(files, text) {
+    LaunchedEffect(files, text, workTicket) {
         if (files.isNotEmpty()) {
             val localFiles = filesManager.createChatFilesByContents(files)
             val contentTypes = files.mapNotNull { file ->
@@ -155,13 +162,18 @@ fun ChatPage(id: Uuid, text: String?, files: List<Uri>, nodeId: Uuid? = null, au
                 inputState.setMessageText(decodedText)
             }
         }
+        if (workTicket != null) vm.acceptWork(workTicket)
     }
 
     val chatListState = rememberLazyListState()
     LaunchedEffect(nodeId, conversation.messageNodes.size) {
         if (!vm.chatListInitialized && conversation.messageNodes.isNotEmpty()) {
             if (nodeId != null) {
-                val index = conversation.messageNodes.indexOfFirst { it.id == nodeId }
+                val index = conversation.messageNodes.filter { node ->
+                    val msg = node.currentMessage
+                    !(msg.role == me.rerere.ai.core.MessageRole.ASSISTANT && msg.toText().trim() == "[SKIP]") &&
+                        !(msg.role == me.rerere.ai.core.MessageRole.USER && msg.toText().contains("[主动消息上下文]"))
+                }.indexOfFirst { it.id == nodeId }
                 if (index >= 0) {
                     chatListState.scrollToItem(index)
                 }
@@ -329,6 +341,10 @@ private fun ChatPageContent(
                         vm.updateSettings(setting.copy(enableWebSearch = !enableWebSearch))
                     },
                     onSendClick = {
+                        if (!vm.workRecipientMatches()) {
+                            toaster.show("作品的接收助手或模型已改变，请重新从预览发起", type = ToastType.Error)
+                            return@ChatInput
+                        }
                         if (currentChatModel == null) {
                             toaster.show("请先选择模型", type = ToastType.Error)
                             return@ChatInput
@@ -454,8 +470,9 @@ private fun ChatPageContent(
                     vm.saveConversationAsync()
                 },
                 onClickSuggestion = { suggestion ->
-                    inputState.editingMessage = null
-                    inputState.setMessageText(suggestion)
+                    if (inputState.isEditing() || !inputState.isEmpty() || inputState.messageContent.isNotEmpty()) {
+                        toaster.show("输入框已有内容，请先处理草稿", type = ToastType.Warning)
+                    } else inputState.setMessageText(suggestion)
                 },
                 onTranslate = { message, locale ->
                     vm.translateMessage(message, locale)

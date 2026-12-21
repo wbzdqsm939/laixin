@@ -61,7 +61,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import me.rerere.hugeicons.HugeIcons
@@ -79,6 +78,7 @@ import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.hugeicons.stroke.Share03
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.artifact.WorkOrigin
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.FormItem
 import me.rerere.rikkahub.ui.components.ui.RikkaConfirmDialog
@@ -106,6 +106,8 @@ fun WorkspaceDetailPage(id: String) {
 
     var deleteTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
     var showInstallDialog by remember { mutableStateOf(false) }
+    var history by remember(id) { mutableStateOf(false) }
+    if (history) ChangeHistoryDialog(id, vm::refreshFiles) { history = false }
     // 导出目标文件条目：非空时触发系统"另存为"选择器
     var exportTarget by remember { mutableStateOf<WorkspaceFileEntry?>(null) }
 
@@ -154,6 +156,7 @@ fun WorkspaceDetailPage(id: String) {
                 title = { Text(state.workspace?.name ?: stringResource(R.string.workspace_page_title)) },
                 navigationIcon = { BackButton() },
                 actions = {
+                    androidx.compose.material3.TextButton(onClick = { history = true }) { Text("修改记录") }
                     IconButton(onClick = { vm.refreshFiles() }) {
                         Icon(HugeIcons.Refresh, contentDescription = null)
                     }
@@ -248,59 +251,15 @@ fun WorkspaceDetailPage(id: String) {
         }
     }
 
-    if (state.previewContent != null) {
-        androidx.compose.ui.window.Dialog(
-            onDismissRequest = { vm.clearHtmlPreview() },
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.End) {
-                        androidx.compose.material3.TextButton(onClick = { vm.clearHtmlPreview() }) { Text(stringResource(R.string.workspace_html_preview_close)) }
-                    }
-                    key(state.previewPath) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { viewContext ->
-                            android.webkit.WebView(viewContext).apply {
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = false
-                                settings.allowFileAccess = false
-                                settings.allowContentAccess = false
-                                settings.blockNetworkLoads = true
-                                settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                settings.javaScriptCanOpenWindowsAutomatically = false
-                                settings.setSupportMultipleWindows(false)
-                                isVerticalScrollBarEnabled = true
-                                isHorizontalScrollBarEnabled = true
-                                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                webViewClient = object : android.webkit.WebViewClient() {
-                                    override fun shouldOverrideUrlLoading(view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?): Boolean {
-                                        val target = request?.url ?: return true
-                                        if (target.scheme == "about" || target.scheme == "data") return false
-                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, target)) }
-                                        return true
-                                    }
-                                }
-                                tag = state.previewContent
-                                loadDataWithBaseURL(null, state.previewContent ?: "", "text/html", "UTF-8", null)
-                            }
-                        },
-                        update = { webView ->
-                            val html = state.previewContent
-                            if (html != null) {
-                                val existing = webView.tag as? String
-                                if (existing != html) {
-                                    webView.tag = html
-                                    webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-                                }
-                            }
-                        },
-                        onRelease = { it.destroy() },
-                    )
-                    }
-                }
-            }
+    state.previewContent?.let { html ->
+        val path = state.previewPath.orEmpty()
+        key(path, html) {
+            me.rerere.rikkahub.ui.pages.artifact.WorkStudio(
+                html = html,
+                title = path.substringAfterLast('/').substringBeforeLast('.').ifBlank { "网页作品" },
+                origin = WorkOrigin(label = "工作区 · ${state.workspace?.name.orEmpty()} · $path".take(180)),
+                close = vm::clearHtmlPreview,
+            )
         }
     }
 
@@ -427,7 +386,7 @@ private fun WorkspaceFilesPage(
                     onClick = {
                         if (entry.isDirectory) {
                             onOpen(entry)
-                        } else if (entry.name.substringAfterLast('.', "").lowercase() in setOf("html", "htm")) {
+                        } else if (entry.name.substringAfterLast('.', "").lowercase() in setOf("html", "htm", "svg")) {
                             onPreviewHtml(entry)
                         }
                     },

@@ -51,6 +51,8 @@ import me.rerere.hugeicons.stroke.Share08
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
+import me.rerere.rikkahub.data.ai.field
+import me.rerere.rikkahub.data.ai.receipt
 import me.rerere.workspace.WorkspaceStorageArea
 import org.koin.compose.koinInject
 import java.io.File
@@ -78,11 +80,14 @@ internal fun EditedFilesList(
     assistant: Assistant?,
 ) {
     val workspaceId = assistant?.workspaceId?.toString() ?: return
-    val editedFiles = remember(parts) {
+    val editedFiles = remember(parts, workspaceId) {
         parts.filterIsInstance<UIMessagePart.Tool>()
             .filter { it.toolName in WORKSPACE_FILE_TOOL_NAMES && it.isExecuted }
             .mapNotNull { tool ->
-                tool.inputAsJson().jsonObject["path"]?.jsonPrimitive?.contentOrNull
+                if (tool.receipt() in setOf("failed", "denied")) return@mapNotNull null
+                val out = tool.output.filterIsInstance<UIMessagePart.Text>().firstOrNull() ?: return@mapNotNull null
+                if (out.metadata?.field("workspace")?.let { it != workspaceId } == true) return@mapNotNull null
+                runCatching { kotlinx.serialization.json.Json.parseToJsonElement(out.text).jsonObject.field("path") }.getOrNull()
             }
             .distinct()
     }

@@ -387,6 +387,11 @@ fun ChatDrawerContent(
                         onDismissRequest = { showMenuPopup = false }
                     ) {
                         DropdownMenuItem(
+                            text = { Text(stringResource(R.string.artifact_library_title)) },
+                            leadingIcon = { Icon(HugeIcons.Sparkles, null) },
+                            onClick = { showMenuPopup = false; navController.navigate(Screen.ArtifactLibrary) },
+                        )
+                        DropdownMenuItem(
                             text = { Text(stringResource(R.string.chat_page_menu_ai_translator)) },
                             leadingIcon = { Icon(HugeIcons.LanguageCircle, null) },
                             onClick = {

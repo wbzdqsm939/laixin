@@ -9,6 +9,9 @@ package me.rerere.rikkahub.data.ai
 import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -111,6 +114,7 @@ class GenerationHandler(
         conversationId: String? = null,
         scheduledRun:Boolean = false,
         validTools:()->Boolean = { true },
+        checkpoint: suspend (List<UIMessage>) -> Unit = {},
         contextProjection: ContextProjection? = null,
     ): Flow<GenerationChunk> = flow {
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
@@ -132,7 +136,13 @@ class GenerationHandler(
                     .filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
             }
         } else ""
+        val guard = FailureGuard()
+        var stalled = false
+        var reachedStepLimit = maxSteps > 0
         for (stepIndex in 0 until maxSteps) {
+            currentCoroutineContext().ensureActive()
+            val stage = "第 ${stepIndex + 1}/$maxSteps 步"
+            processingStatus.value = if (stepIndex == 0) null else "$stage · 正在整理结果"
             Log.i(TAG, "streamText: start step #$stepIndex (${model.id})")
  
             val toolsInternal = buildList {
@@ -179,6 +189,7 @@ class GenerationHandler(
  
             // Skip generation if we have approved/denied tool calls to handle
             if (pendingTools.isEmpty()) {
+                val previous = messages.lastOrNull()
                 generateInternal(
                     assistant = assistant,
                     settings = settings,
@@ -220,6 +231,10 @@ class GenerationHandler(
                     } else "",
                     sourceId = lastUser?.id,
                 )
+                check(messages.lastOrNull()?.role == MessageRole.ASSISTANT &&
+                    (previous == null || previous.id != messages.last().id || previous.parts != messages.last().parts)) {
+                    "模型没有返回新内容，任务未完成"
+                }
                 messages = messages.visualTransforms(
                     transformers = outputTransformers,
                     context = context,
@@ -243,6 +258,7 @@ class GenerationHandler(
                 val tools = messages.last().getTools().filter { !it.isExecuted }
                 if (tools.isEmpty()) {
                     // no tool calls, break
+                    reachedStepLimit = false
                     break
                 }
  
@@ -301,6 +317,7 @@ class GenerationHandler(
  
                 // If there are pending approvals, break and wait for user
                 if (hasPendingApproval) {
+                    reachedStepLimit = false
                     Log.i(TAG, "generateText: waiting for tool approval")
                     break
                 }
@@ -309,12 +326,16 @@ class GenerationHandler(
             } else {
                 // Resuming after user interaction - use the resumable tools directly.
                 Log.i(TAG, "generateText: resuming with ${pendingTools.size} resumable tools")
-                toolsToProcess = messages.last().getTools().filter { it.canResumeExecution }
+                // 同一批次还可能有不要求确认的普通工具；所有授权完成后才执行这一批。
+                toolsToProcess = messages.last().getTools().filter { !it.isExecuted && !it.isPending }
             }
  
             // Handle tools (execute approved tools, handle denied tools)
+            check(toolsToProcess.map { it.toolCallId }.distinct().size == toolsToProcess.size) { "工具调用标识重复，已停止执行" }
             val executedTools = arrayListOf<UIMessagePart.Tool>()
             toolsToProcess.forEach { tool ->
+                currentCoroutineContext().ensureActive()
+                processingStatus.value = "$stage · ${tool.toolName.take(42)}"
                 when (tool.approvalState) {
                     is ToolApprovalState.Denied -> {
                         // Tool was denied by user
@@ -357,8 +378,9 @@ class GenerationHandler(
                             val args = runCatching {
                                 json.parseToJsonElement(tool.input.ifBlank { "{}" })
                             }.getOrElse {
-                                error("Invalid tool arguments JSON for ${tool.toolName}: ${it.message}")
+                                error("工具参数不是完整的 JSON，请重新构造参数")
                             }
+                            check(args is JsonObject) { "工具参数必须为对象" }
                             check(validTools()) { "权限或任务已变化，请重新发起" }
                             if(toolDef.needsApproval || settings.forceConfirmToolCalls) {
                                 check(tool.approvalState is ToolApprovalState.Approved) { "请先确认工具请求" }
@@ -367,45 +389,47 @@ class GenerationHandler(
                             if(toolDef.name=="generate_image" && tool.approvalState is ToolApprovalState.Approved) {
                                 check((tool.metadata?.get("laixinImage") as? JsonPrimitive)?.content==settings.imageStamp(assistant)) { "生图配置已改变，需要重新发起" }
                             }
+                            currentCoroutineContext().ensureActive()
                             val result = toolDef.execute(args)
-                            executedTools += tool.copy(output = result)
-                        }.onFailure {
-                            it.printStackTrace()
-                            executedTools += tool.copy(
-                                output = listOf(
-                                    UIMessagePart.Text(
-                                        json.encodeToString(
-                                            buildJsonObject {
-                                                put(
-                                                    "error",
-                                                    JsonPrimitive(buildString {
-                                                        append("[${it.javaClass.name}] ${it.message}")
-                                                        append("\n${it.stackTraceToString()}")
-                                                    })
-                                                )
-                                            }
-                                        )
-                                    )
-                                )
-                            )
+                            executedTools += tool.checked(result)
+                        }.onFailure { error ->
+                            currentCoroutineContext().ensureActive()
+                            if (error !is Exception) throw error
+                            val message = when (error) {
+                                is CancellationException -> "工具超时或已中断，实际结果未知"
+                                is IllegalArgumentException, is IllegalStateException -> error.message?.take(300) ?: "工具参数或状态异常"
+                                is java.io.IOException -> "读写或网络请求失败，请核对路径、空间和连接"
+                                else -> "工具调用异常，请检查参数及授权"
+                            }
+                            val safe = settings.workspaceEnvironmentSettings.environmentVariables
+                                .filter { it.value.isNotEmpty() }.sortedByDescending { it.value.length }
+                                .fold(message) { current, item -> current.replace(item.value, "[已隐藏]") }
+                            executedTools += tool.checked(listOf(UIMessagePart.Text(buildJsonObject {
+                                put("success", false); put("error", safe)
+                            }.toString())))
                         }
                     }
                 }
+                val completed = executedTools.lastOrNull()?.takeIf { it.toolCallId == tool.toolCallId }
+                if (completed != null) {
+                    val failed = completed.receipt() == "failed"
+                    if (failed) processingStatus.value = "$stage · 工具失败，已反馈原因"
+                    if (guard.observe(tool.toolName, tool.input, failed)) stalled = true
+                    val tail = messages.last()
+                    messages = messages.dropLast(1) + tail.copy(parts = tail.parts.map { part ->
+                        if (part is UIMessagePart.Tool && !part.isExecuted && part.toolCallId == tool.toolCallId) completed else part
+                    })
+                    checkpoint(messages)
+                    if (toolsToProcess.size > 1) emit(GenerationChunk.Messages(messages))
+                }
             }
- 
+
             if (executedTools.isEmpty()) {
                 // No results to add (all tools were pending)
+                reachedStepLimit = false
                 break
             }
  
-            // Update last message with executed tools (NOT create TOOL message)
-            val lastMessage = messages.last()
-            val updatedParts = lastMessage.parts.map { part ->
-                if (part is UIMessagePart.Tool) {
-                    executedTools.find { it.toolCallId == part.toolCallId } ?: part
-                } else part
-            }
-            messages = messages.dropLast(1) + lastMessage.copy(parts = updatedParts)
             emit(
                 GenerationChunk.Messages(
                     messages.transforms(
@@ -417,6 +441,18 @@ class GenerationHandler(
                     )
                 )
             )
+            if (stalled) break
+        }
+
+        if (reachedStepLimit && messages.isNotEmpty()) {
+            val lastMessage = messages.last()
+            val notice = UIMessagePart.Text(
+                if (stalled) "同一工具使用相同参数连续失败三次，本轮已暂停。请检查错误后再继续。"
+                else "本轮已达到 $maxSteps 步上限，任务已暂停。请检查现有结果后再继续。",
+                metadata = buildJsonObject { put(PAUSE_KEY, true) },
+            )
+            messages = messages.dropLast(1) + lastMessage.copy(parts = lastMessage.parts + notice)
+            emit(GenerationChunk.Messages(messages))
         }
  
     }.throttleLatest(STREAM_UI_THROTTLE_MS)

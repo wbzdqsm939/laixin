@@ -113,6 +113,7 @@ import me.rerere.hugeicons.stroke.Tools
 import me.rerere.hugeicons.stroke.VolumeHigh
 import me.rerere.hugeicons.stroke.Zip02
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.ai.receipt
 import me.rerere.rikkahub.data.event.AppEvent
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.ai.tools.ToolNaming
@@ -215,7 +216,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     val scope = rememberCoroutineScope()
     val isPending = tool.approvalState is ToolApprovalState.Pending
     val isDenied = tool.approvalState is ToolApprovalState.Denied
-    val arguments = tool.inputAsJson()
+    val arguments = tool.inputAsJson() as? JsonObject ?: JsonObject(emptyMap())
     val retry=LocalImageRetry.current
     var repeatImage by remember(tool.toolCallId){mutableStateOf(false)}
     val oldPrompt=arguments.getStringContent("prompt").orEmpty()
@@ -297,8 +298,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 
         ToolNames.ZIP_FILES, ToolNames.WRITE_FILES -> {
             val zipName = arguments.getStringContent("zip_name") ?: ""
-            val fileCount = arguments.jsonObject.get("files")?.jsonArray?.size ?: 0
-            val editCount = arguments.jsonObject.get("edits")?.jsonArray?.size ?: 0
+            val fileCount = (arguments["files"] as? kotlinx.serialization.json.JsonArray)?.size ?: 0
+            val editCount = (arguments["edits"] as? kotlinx.serialization.json.JsonArray)?.size ?: 0
             val isEdit = arguments.getStringContent("base_files") == "previous" && editCount > 0
             when {
                 isEdit && zipName.isNotBlank() -> "✏️ $zipName ($editCount edits)"
@@ -353,13 +354,13 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
 
         ToolNames.SCRAPE_WEB -> arguments.getStringContent("url") != null
         ToolNames.TTS -> arguments.getStringContent("text") != null
-        ToolNames.ZIP_FILES, ToolNames.WRITE_FILES -> tool.isExecuted && content != null
+        ToolNames.ZIP_FILES, ToolNames.WRITE_FILES -> tool.isExecuted && content is JsonObject
         ToolNames.WORKSPACE_READ_FILE -> content.getStringContent("text") != null
         ToolNames.WORKSPACE_WRITE_FILE -> arguments.getStringContent("text") != null
         ToolNames.WORKSPACE_EDIT_FILE -> workspaceEditDiffOf(tool) != null
         ToolNames.WORKSPACE_SHELL -> content != null
         else -> false
-    } || isDenied || images.isNotEmpty() || audios.isNotEmpty()
+    } || isDenied || images.isNotEmpty() || audios.isNotEmpty() || tool.receipt() == "failed"
 
     ControlledChainOfThoughtStep(
         expanded = expanded,
@@ -432,6 +433,10 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
         content = if (hasExtraContent) {
             {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (tool.receipt() == "failed") {
+                        Text(content.getStringContent("error")?.take(260) ?: "工具未能完成，请检查返回结果。",
+                            color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
                     if (tool.toolName == ToolNames.MEMORY &&
                         memoryAction in listOf(MemoryActions.CREATE, MemoryActions.EDIT)
                     ) {
@@ -490,7 +495,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                             onReplay = { scope.launch { eventBus.emit(AppEvent.Speak(text)) } }
                         )
                     }
-                    if ((tool.toolName == ToolNames.ZIP_FILES || tool.toolName == ToolNames.WRITE_FILES) && tool.isExecuted && content != null) {
+                    if ((tool.toolName == ToolNames.ZIP_FILES || tool.toolName == ToolNames.WRITE_FILES) && tool.isExecuted && content is JsonObject &&
+                        !isDenied && tool.receipt() != "failed" && content["error"] == null && content.getStringContent("success") != "false") {
                         val context = LocalContext.current
                         val zipName = content.getStringContent("zip_name") ?: "files.zip"
                         val totalFiles = content.jsonObject.get("total_files")?.jsonPrimitive?.contentOrNull?.toIntOrNull()
@@ -508,7 +514,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                                 }
                             } else {
                                 // 向后兼容: 如果工具结果中没有 files_content, 尝试从 arguments 提取 (full write 模式)
-                                arguments.jsonObject.get("files")?.jsonArray?.mapNotNull { fileElement ->
+                                (arguments["files"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { fileElement ->
                                     runCatching {
                                         val obj = fileElement.jsonObject
                                         val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
@@ -526,7 +532,8 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                             uri?.let { destination ->
                                 scope.launch(Dispatchers.IO) {
                                     runCatching {
-                                        context.contentResolver.openOutputStream(destination)?.use { stream ->
+                                        check(fileContents.isNotEmpty() && fileContents.all { me.rerere.rikkahub.data.ai.validEntry(it.first) }) { "归档路径无效" }
+                                        checkNotNull(context.contentResolver.openOutputStream(destination, "wt")) { "无法写入导出位置" }.use { stream ->
                                             val zipOut = java.util.zip.ZipOutputStream(stream)
                                             fileContents.forEach { (name, content) ->
                                                 zipOut.putNextEntry(java.util.zip.ZipEntry(name))
@@ -535,9 +542,22 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                                             }
                                             zipOut.finish()
                                         }
+                                        java.util.zip.ZipInputStream(checkNotNull(context.contentResolver.openInputStream(destination))).use { zip ->
+                                            for ((name, data) in fileContents) {
+                                                check(zip.nextEntry?.name == name) { "压缩包目录不完整" }
+                                                val expected = data.toByteArray()
+                                                val actual = ByteArray(expected.size)
+                                                java.io.DataInputStream(zip).readFully(actual)
+                                                check(zip.read() == -1 && actual.contentEquals(expected)) { "压缩包内容不一致" }
+                                            }
+                                            check(zip.nextEntry == null) { "压缩包条目异常" }
+                                        }
+                                        withContext(Dispatchers.Main) {
+                                            android.widget.Toast.makeText(context, "已导出并核对 ${fileContents.size} 个文件", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
                                     }.onFailure {
                                         withContext(Dispatchers.Main) {
-                                            android.widget.Toast.makeText(context, "Export failed: ${it.message}", android.widget.Toast.LENGTH_SHORT).show()
+                                            android.widget.Toast.makeText(context, "导出或校验失败：${it.message}", android.widget.Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 }
@@ -549,7 +569,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
-                                text = "$totalFiles files",
+                                text = "$totalFiles 个文件",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.weight(1f),
@@ -566,7 +586,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "Download",
+                                    text = "导出压缩包",
                                     style = MaterialTheme.typography.labelSmall,
                                 )
                             }

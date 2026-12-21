@@ -24,6 +24,7 @@ import me.rerere.workspace.WorkspaceManager
 import me.rerere.workspace.WorkspaceStorageArea
 import org.koin.java.KoinJavaComponent.getKoin
 import java.io.ByteArrayOutputStream
+import me.rerere.rikkahub.data.artifact.contentDigest
  
 private const val SHELL_TIMEOUT_MAX_SECONDS = 600L
 private const val MAX_READ_FILE_BYTES = 8L * 1024 * 1024
@@ -133,7 +134,7 @@ private fun createWriteFileTool(
         val text = params.string("text") ?: error("text is required")
         val overwrite = params["overwrite"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: true
         val entry = workspaceRepository.writeTextInRootfs(workspaceId, path, text, overwrite)
-        listOf(UIMessagePart.Text(entry.toJson().toString()))
+        listOf(UIMessagePart.Text(entry.toJson().toString(), writeReceipt(workspaceId, path, text)))
     },
 )
  
@@ -185,8 +186,9 @@ private fun createEditFileTool(
         } catch (e: IllegalArgumentException) {
             error("${e.message} (path: $path)")
         }
-        val entry = workspaceRepository.writeTextInRootfs(workspaceId, path, result.updated, overwrite = true)
-        val diff = generateUnifiedDiff(original, result.updated, entry.path)
+        val entry = workspaceRepository.writeTextInRootfs(workspaceId, path, result.updated, overwrite = true, expected = original)
+        val diff = if (original.length + result.updated.length < 120_000)
+            generateUnifiedDiff(original, result.updated, entry.path)?.take(64000) else null
         listOf(
             UIMessagePart.Text(
                 text = buildJsonObject {
@@ -198,9 +200,7 @@ private fun createEditFileTool(
                 }.toString(),
             ).apply {
                 // diff 存入 metadata 供 UI 渲染 diff view, 不会随工具结果发送给 API
-                if (diff != null) {
-                    metadata = buildJsonObject { put("diff", diff) }
-                }
+                metadata = writeReceipt(workspaceId, path, result.updated, diff)
             }
         )
     },
@@ -340,12 +340,26 @@ private suspend fun WorkspaceRepository.readImageInRootfs(
     )
 }
  
+private fun writeReceipt(id: String, path: String, text: String, diff: String? = null) = buildJsonObject {
+    put("workspace", id)
+    if (path.startsWith("/workspace/")) put("checkedDigest", text.toByteArray().contentDigest())
+    if (diff != null) put("diff", diff)
+}
+
 private suspend fun WorkspaceRepository.writeTextInRootfs(
     workspaceId: String,
     path: String,
     text: String,
     overwrite: Boolean,
+    expected: String? = null,
 ): WorkspaceFileEntry {
+    if (path.startsWith("/workspace/")) {
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val change = history(workspaceId).write(path, text, overwrite, expected)
+            WorkspaceFileEntry(path, path.substringAfterLast('/'), false,
+                text.toByteArray().size.toLong(), change?.time ?: System.currentTimeMillis())
+        }
+    }
     val pathArg = path.shellQuote()
     val result = runRootfsCommand(
         workspaceId = workspaceId,

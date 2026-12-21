@@ -1097,6 +1097,17 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="extensions_page_workspace_desc">为助手提供沙盒化 Linux 文件区和 Shell 工具</string>
   <string name="setting_page_workspace_title">工作区与环境</string>
   <string name="setting_page_workspace_desc">管理 AI 项目的文件工作区与 Linux 运行环境</string>
+  <string name="artifact_library_title">作品库</string>
+  <string name="artifact_library_desc">保存网页作品，查看历史版本并恢复继续创作</string>
+  <string name="artifact_library_empty">还没有保存的作品</string>
+  <string name="artifact_library_version">第 %d 版</string>
+  <string name="artifact_versions_title">历史版本</string>
+  <string name="artifact_version_restore">恢复第 %d 版</string>
+  <string name="artifact_delete_title">删除作品</string>
+  <string name="artifact_delete_message">确定删除“%s”及其全部版本吗？</string>
+  <string name="artifact_open">打开作品</string>
+  <string name="artifact_save">保存作品</string>
+  <string name="artifact_saved">已保存</string>
   <string name="workspace_environment_title">运行环境</string>
   <string name="workspace_environment_intro">创建工作区，安装 Linux 环境，再按需要安装编程依赖。安装命令会在选中的沙盒里执行，并显示真实终端输出。</string>
   <string name="workspace_environment_switch">切换工作区</string>

@@ -80,23 +80,17 @@ import me.rerere.hugeicons.stroke.Download04
 import me.rerere.hugeicons.stroke.Eye
 import me.rerere.hugeicons.stroke.View
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.Screen
-import me.rerere.rikkahub.ui.components.webview.WebView
-import me.rerere.rikkahub.ui.components.webview.rememberWebViewState
-import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.LocalDisplaySettings
-import me.rerere.rikkahub.ui.context.Navigator
 import me.rerere.rikkahub.ui.modifier.onClick
 import me.rerere.rikkahub.ui.theme.AtomOneDarkPalette
 import me.rerere.rikkahub.ui.theme.AtomOneLightPalette
 import me.rerere.rikkahub.ui.theme.JetbrainsMono
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
-import me.rerere.rikkahub.utils.base64Encode
 import me.rerere.rikkahub.utils.toDp
 import kotlin.time.Clock
 
 private const val COLLAPSE_LINES = 10
-private val PREVIEWABLE_LANGUAGES = setOf("html", "svg")
+private val PREVIEWABLE_LANGUAGES = setOf("html", "htm", "svg")
 
 @Composable
 fun HighlightCodeBlock(
@@ -114,13 +108,14 @@ fun HighlightCodeBlock(
     val scrollState = rememberScrollState()
     val clipboardManager = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    val navController = LocalNavController.current
+    var studio by remember(code) { mutableStateOf(false) }
+    if (studio) me.rerere.rikkahub.ui.pages.artifact.WorkStudio(code) { studio = false }
     val context = LocalContext.current
     val displaySettings = LocalDisplaySettings.current
     val normalizedLanguage = remember(language) { resolveHighlightLanguage(language) }
     val canInlinePreview = completeCodeBlock && normalizedLanguage in PREVIEWABLE_LANGUAGES
     var previewMode by remember(canInlinePreview, code, normalizedLanguage) {
-        mutableStateOf(canInlinePreview)
+        mutableStateOf(false)
     }
 
     var isExpanded by remember(displaySettings.codeBlockAutoCollapse) {
@@ -190,7 +185,7 @@ fun HighlightCodeBlock(
                 clipboardManager = clipboardManager,
                 code = code,
                 createDocumentLauncher = createDocumentLauncher,
-                navController = navController,
+                openStudio = { studio = true },
                 completeCodeBlock = completeCodeBlock,
                 previewMode = previewMode,
                 canInlinePreview = canInlinePreview,
@@ -235,7 +230,6 @@ fun HighlightCodeBlock(
                 canInlinePreview && previewMode -> {
                     CodeBlockPreview(
                         code = code,
-                        language = normalizedLanguage,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(200.dp),
@@ -426,7 +420,7 @@ private fun HighlightCodeActions(
     clipboardManager: Clipboard,
     code: String,
     createDocumentLauncher: ManagedActivityResultLauncher<String, Uri?>,
-    navController: Navigator,
+    openStudio: () -> Unit,
     completeCodeBlock: Boolean = true,
     previewMode: Boolean = false,
     canInlinePreview: Boolean = false,
@@ -562,8 +556,7 @@ private fun HighlightCodeActions(
                     modifier = Modifier
                         .clip(RoundedCornerShape(4.dp))
                         .onClick {
-                            val content = buildCodePreviewHtml(code = code, language = resolvedLanguage)
-                            navController.navigate(Screen.WebView(content = content.base64Encode()))
+                            openStudio()
                         }
                         .padding(4.dp)
                         .size(iconSize)
@@ -576,31 +569,9 @@ private fun HighlightCodeActions(
 @Composable
 private fun CodeBlockPreview(
     code: String,
-    language: String,
     modifier: Modifier = Modifier,
 ) {
-    val state = rememberWebViewState(
-        data = buildCodePreviewHtml(code = code, language = language),
-        baseUrl = "https://rikkahub.local",
-        mimeType = "text/html",
-        settings = {
-            builtInZoomControls = true
-            displayZoomControls = false
-        }
-    )
-
-    WebView(
-        state = state,
-        modifier = modifier.clip(RoundedCornerShape(4.dp)),
-    )
-}
-
-private fun buildCodePreviewHtml(code: String, language: String): String {
-    return if (language == "svg") {
-        """<!DOCTYPE html><html><body style="margin:0;display:flex;justify-content:center;align-items:center;min-height:100vh;">$code</body></html>"""
-    } else {
-        code
-    }
+    me.rerere.rikkahub.ui.pages.artifact.WorkPreview(code, modifier.clip(RoundedCornerShape(4.dp)))
 }
 
 // 从语言标签解析用于语法高亮的语言标识

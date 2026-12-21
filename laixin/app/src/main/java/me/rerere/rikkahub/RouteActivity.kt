@@ -102,6 +102,7 @@ import me.rerere.rikkahub.ui.hooks.readStringPreference
 import me.rerere.rikkahub.ui.hooks.rememberCustomAsrState
 import me.rerere.rikkahub.ui.hooks.rememberCustomTtsState
 import me.rerere.rikkahub.ui.pages.assistant.AssistantPage
+import me.rerere.rikkahub.ui.pages.artifact.ArtifactLibraryPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantBasicPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantDetailPage
 import me.rerere.rikkahub.ui.pages.assistant.detail.AssistantExtensionsPage
@@ -467,6 +468,7 @@ class RouteActivity : ComponentActivity() {
                                     files = key.files.map { it.toUri() },
                                     nodeId = key.nodeId?.let { Uuid.parse(it) },
                                     autoStartVoice = key.autoStartVoice,
+                                    workTicket = key.workTicket,
                                 )
                             }
 
@@ -483,6 +485,10 @@ class RouteActivity : ComponentActivity() {
 
                             entry<Screen.Favorite> {
                                 FavoritePage()
+                            }
+
+                            entry<Screen.ArtifactLibrary> {
+                                ArtifactLibraryPage()
                             }
 
                             entry<Screen.Assistant> {
@@ -927,6 +933,7 @@ sealed interface Screen : NavKey {
         val files: List<String> = emptyList(),
         val nodeId: String? = null,
         val autoStartVoice: Boolean = false,
+        val workTicket: String? = null,
     ) : Screen
 
     @Serializable
@@ -937,6 +944,9 @@ sealed interface Screen : NavKey {
 
     @Serializable
     data object Favorite : Screen
+
+    @Serializable
+    data object ArtifactLibrary : Screen
 
     @Serializable
     data object Assistant : Screen

@@ -216,6 +216,12 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         headlineContent = { Text(stringResource(R.string.setting_page_workspace_title)) },
                     )
                     item(
+                        onClick = { navController.navigate(Screen.ArtifactLibrary) },
+                        leadingContent = { Icon(HugeIcons.Bookshelf01, null) },
+                        supportingContent = { Text(stringResource(R.string.artifact_library_desc)) },
+                        headlineContent = { Text(stringResource(R.string.artifact_library_title)) },
+                    )
+                    item(
                         onClick = { navController.navigate(Screen.SettingSecurity) },
                         leadingContent = { Icon(HugeIcons.Shield02, null) },
                         supportingContent = { Text("工具调用确认、自动批准、工作流拦截等安全选项") },

@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -96,6 +96,7 @@ import me.rerere.hugeicons.stroke.PauseCircle
 import me.rerere.hugeicons.stroke.Video01
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
+import me.rerere.rikkahub.data.artifact.WorkOrigin
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.MessageNode
@@ -130,6 +131,8 @@ fun ChatMessage(
     loading: Boolean = false,
     model: Model? = null,
     assistant: Assistant? = null,
+    conversationId: String? = null,
+    conversationTitle: String = "",
     lastMessage: Boolean = false,
     onFork: () -> Unit,
     onRegenerate: () -> Unit,
@@ -169,6 +172,13 @@ fun ChatMessage(
     val navController = LocalNavController.current
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
+    val workOrigin = WorkOrigin(
+        conversation = conversationId,
+        node = node.id.toString(),
+        message = message.id.toString(),
+        assistant = assistant?.id?.toString(),
+        label = conversationTitle.take(120).ifBlank { "聊天网页" },
+    )
     Column(
         modifier = modifier.fillMaxWidth(),
         horizontalAlignment = if (message.role == MessageRole.USER) Alignment.End else Alignment.Start,
@@ -197,17 +207,22 @@ fun ChatMessage(
             }
         }
         ProvideTextStyle(textStyle) {
-            MessagePartsBlock(
-                assistant = assistant,
-                role = message.role,
-                parts = message.parts,
-                annotations = message.annotations,
-                loading = loading,
-                model = model,
-                onToolApproval = onToolApproval,
-                onToolAnswer = onToolAnswer,
-                onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
-            )
+            androidx.compose.runtime.CompositionLocalProvider(
+                me.rerere.rikkahub.ui.pages.artifact.LocalWorkOrigin provides workOrigin
+            ) {
+                MessagePartsBlock(
+                    assistant = assistant,
+                    role = message.role,
+                    parts = message.parts,
+                    annotations = message.annotations,
+                    loading = loading,
+                    model = model,
+                    workOrigin = workOrigin,
+                    onToolApproval = onToolApproval,
+                    onToolAnswer = onToolAnswer,
+                    onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
+                )
+            }
  
             message.translation?.let { translation ->
                 CollapsibleTranslationText(
@@ -301,6 +316,7 @@ private fun MessagePartsBlock(
     parts: List<UIMessagePart>,
     annotations: List<UIMessageAnnotation>,
     loading: Boolean,
+    workOrigin: WorkOrigin,
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onUserMessageClick: (() -> Unit)? = null,
@@ -390,17 +406,16 @@ private fun MessagePartsBlock(
                         // 从显示文本中移除[zip:...]标记
                         // ```html 围栏不再当代码块显示，改为下面的网页卡片
                         val isAssistantText = role == MessageRole.ASSISTANT
-                        val htmlCards = remember(part.text, isAssistantText) {
-                            if (isAssistantText) stripHtmlFences(part.text).second else emptyList()
+                        val (plain, htmlCards) = remember(part.text, isAssistantText) {
+                            if (isAssistantText) stripHtmlFences(part.text) else part.text to emptyList<String>()
                         }
-                        val displayText = remember(part.text, isAssistantText) {
-                            val base = part.text.replace(Regex("\\[zip:[^\\]]+\\]", RegexOption.IGNORE_CASE), "")
-                            if (isAssistantText) stripHtmlFences(base).first else base
+                        val displayText = remember(plain) {
+                            plain.replace(Regex("\\[zip:[^\\]]+\\]", RegexOption.IGNORE_CASE), "")
                         }
                         if (htmlCards.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 htmlCards.fastForEach { html ->
-                                    HtmlCardBlock(html = html)
+                                    HtmlCardBlock(html = html, origin = workOrigin)
                                 }
                             }
                         }
@@ -724,6 +739,7 @@ private fun MessagePartsBlock(
     // workspace_edit_file 写入/编辑的文件, 点击可导出/分享。
     // 仅在归属工作区的 assistant 消息中渲染, 不影响用户消息和其它布局。
     if (role == MessageRole.ASSISTANT) {
+        AgentReport(parts, assistant?.workspaceId?.toString(), loading)
         EditedFilesList(parts = parts, assistant = assistant)
         // 工作模式生成的文件：从工具输出里提出来，渲染成可点开/分享/保存的卡片
         GeneratedDocuments(parts = parts)

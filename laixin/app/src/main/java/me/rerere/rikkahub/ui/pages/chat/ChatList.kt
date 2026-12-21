@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -102,6 +102,8 @@ import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.service.ChatError
+import me.rerere.rikkahub.data.ai.receipt
+import me.rerere.rikkahub.data.ai.PAUSE_KEY
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
 import me.rerere.rikkahub.ui.components.ui.ListSelectableItem
@@ -348,42 +350,52 @@ private fun ChatListNormal(
                         selectedKeys = selectedItems,
                         enabled = selecting,
                     ) {
-                        ChatMessage(
-                            node = node,
-                            model = node.currentMessage.modelId?.let { settings.findModelById(it) },
-                            assistant = settings.getAssistantById(conversation.assistantId),
-                            loading = loading && index == displayNodes.lastIndex,
-                            onRegenerate = {
-                                onRegenerate(node.currentMessage)
-                            },
-                            onEdit = {
-                                onEdit(node.currentMessage)
-                            },
-                            onFork = {
-                                onForkMessage(node.currentMessage)
-                            },
-                            onDelete = {
-                                onDelete(node.currentMessage)
-                            },
-                            onShare = {
-                                selecting = true  // 使用 CoroutineScope 延迟状态更新
-                                selectedItems.clear()
-                                selectedItems.addAll(conversation.messageNodes.map { it.id }
-                                    .subList(0, conversation.messageNodes.indexOf(node) + 1))
-                            },
-                            onUpdate = {
-                                onUpdateMessage(it)
-                            },
-                            isFavorite = node.isFavorite,
-                            onToggleFavorite = {
-                                onToggleFavorite?.invoke(node)
-                            },
-                            onTranslate = onTranslate,
-                            onClearTranslation = onClearTranslation,
-                            onToolApproval = onToolApproval,
-                            onToolAnswer = onToolAnswer,
-                            lastMessage = index == displayNodes.lastIndex,
-                        )
+                        val source = displayNodes.getOrNull(index - 1)?.currentMessage
+                            ?.takeIf { it.role == MessageRole.USER }
+                        val target = source?.parts?.filterIsInstance<me.rerere.ai.ui.UIMessagePart.Document>()
+                            ?.firstOrNull { it.fileName == "index.html" }?.metadata?.get("laixinWork") as? kotlinx.serialization.json.JsonPrimitive
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            me.rerere.rikkahub.ui.pages.artifact.LocalWorkTarget provides target?.content
+                        ) {
+                            ChatMessage(
+                                node = node,
+                                model = node.currentMessage.modelId?.let { settings.findModelById(it) },
+                                assistant = settings.getAssistantById(conversation.assistantId),
+                                conversationId = conversation.id.toString(),
+                                conversationTitle = conversation.title,
+                                loading = loading && index == displayNodes.lastIndex,
+                                onRegenerate = {
+                                    onRegenerate(node.currentMessage)
+                                },
+                                onEdit = {
+                                    onEdit(node.currentMessage)
+                                },
+                                onFork = {
+                                    onForkMessage(node.currentMessage)
+                                },
+                                onDelete = {
+                                    onDelete(node.currentMessage)
+                                },
+                                onShare = {
+                                    selecting = true  // 使用 CoroutineScope 延迟状态更新
+                                    selectedItems.clear()
+                                    selectedItems.addAll(conversation.messageNodes.map { it.id }
+                                        .subList(0, conversation.messageNodes.indexOf(node) + 1))
+                                },
+                                onUpdate = {
+                                    onUpdateMessage(it)
+                                },
+                                isFavorite = node.isFavorite,
+                                onToggleFavorite = {
+                                    onToggleFavorite?.invoke(node)
+                                },
+                                onTranslate = onTranslate,
+                                onClearTranslation = onClearTranslation,
+                                onToolApproval = onToolApproval,
+                                onToolAnswer = onToolAnswer,
+                                lastMessage = index == displayNodes.lastIndex,
+                            )
+                        }
                     }
                 }
             }
@@ -417,6 +429,21 @@ private fun ChatListNormal(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                }
+            }
+
+            val tail = conversation.currentMessages.lastOrNull()
+            if (!loading && tail != null && tail.role == MessageRole.ASSISTANT) {
+                val tools = tail.getTools()
+                val paused = tail.parts.any { it.metadata?.containsKey(PAUSE_KEY) == true }
+                val trouble = tools.any { it.receipt() == "failed" || it.receipt() == "denied" }
+                val noSummary = tail.parts.lastOrNull() is me.rerere.ai.ui.UIMessagePart.Tool
+                if (tools.isNotEmpty() && tools.all { it.isExecuted } && (paused || trouble || noSummary)) {
+                    item("agentResume") {
+                        androidx.compose.material3.OutlinedButton(onClick = {
+                            onClickSuggestion("请从上次的工具记录接着做。先核对现有文件和不确定的执行结果，只继续未完成部分，尊重此前拒绝的操作，不要重复付费或重复写入。交付前请检查实际产物。")
+                        }) { Text("接续任务 · 填入草稿") }
                     }
                 }
             }

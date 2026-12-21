@@ -58,6 +58,14 @@ class WorkspaceRepository(
 
     suspend fun getById(id: String): WorkspaceEntity? = dao.getById(id)
 
+    internal suspend fun history(id: String): me.rerere.rikkahub.data.artifact.ProjectHistory {
+        val workspace = checkNotNull(dao.getById(id)) { "工作区已删除" }
+        return me.rerere.rikkahub.data.artifact.ProjectHistory(
+            manager.filesDir(workspace.root), manager.workspaceDir(workspace.root).resolve("edit_history")
+        )
+    }
+
+
     suspend fun create(name: String): WorkspaceEntity {
         val id = Uuid.random().toString()
         val now = System.currentTimeMillis()

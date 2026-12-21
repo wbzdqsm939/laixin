@@ -388,6 +388,17 @@
   <string name="extensions_page_workspace_desc">Sandboxed Linux file area &amp; shell tools for assistants</string>
   <string name="setting_page_workspace_title">Workspace &amp; Environment</string>
   <string name="setting_page_workspace_desc">Manage AI project files and Linux runtime environments</string>
+  <string name="artifact_library_title">作品库</string>
+  <string name="artifact_library_desc">保存网页作品，查看历史版本并恢复继续创作</string>
+  <string name="artifact_library_empty">还没有保存的作品</string>
+  <string name="artifact_library_version">第 %d 版</string>
+  <string name="artifact_versions_title">历史版本</string>
+  <string name="artifact_version_restore">恢复第 %d 版</string>
+  <string name="artifact_delete_title">删除作品</string>
+  <string name="artifact_delete_message">确定删除“%s”及其全部版本吗？</string>
+  <string name="artifact_open">打开作品</string>
+  <string name="artifact_save">保存作品</string>
+  <string name="artifact_saved">已保存</string>
   <string name="workspace_environment_title">Runtime environment</string>
   <string name="workspace_environment_intro">Create a workspace, install its Linux environment, then install only the development dependencies you need. Commands run inside the selected sandbox and stream actual terminal output.</string>
   <string name="workspace_environment_switch">Switch workspace</string>

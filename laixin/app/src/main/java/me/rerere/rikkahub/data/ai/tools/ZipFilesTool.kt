@@ -46,9 +46,7 @@ object WriteFilesCache {
     }
 
     fun updateAll(conversationId: String, files: Map<String, String>) {
-        val map = caches.computeIfAbsent(conversationId) { ConcurrentHashMap() }
-        map.clear()
-        map.putAll(files)
+        caches[conversationId] = ConcurrentHashMap(files)
     }
 }
 
@@ -152,6 +150,7 @@ fun buildWriteFilesTool(conversationId: String? = null): Tool = Tool(
         val zipName = params["zip_name"]?.jsonPrimitive?.contentOrNull
             ?: error("zip_name is required")
 
+        require(me.rerere.rikkahub.data.ai.validEntry(zipName) && '/' !in zipName) { "请只填写压缩包文件名" }
         if (!zipName.endsWith(".zip")) {
             error("zip_name must end with .zip")
         }
@@ -172,7 +171,7 @@ fun buildWriteFilesTool(conversationId: String? = null): Tool = Tool(
                     ?: error("each file must have a 'name' field")
                 val content = obj["content"]?.jsonPrimitive?.contentOrNull
                     ?: error("each file must have a 'content' field")
-                if (name.isBlank()) error("file name cannot be empty")
+                require(name !in finalFiles) { "存在重复文件名" }
                 finalFiles[name] = content
             }
         }
@@ -197,6 +196,7 @@ fun buildWriteFilesTool(conversationId: String? = null): Tool = Tool(
                     val replace = obj["replace"]?.jsonPrimitive?.contentOrNull
                         ?: error("each edit must have a 'replace' field")
 
+                    require(search.isNotEmpty()) { "查找内容不能为空" }
                     val currentContent = finalFiles[name]
                     if (currentContent == null) {
                         // 明确报错：文件不存在
@@ -218,8 +218,8 @@ fun buildWriteFilesTool(conversationId: String? = null): Tool = Tool(
             if (filesParam != null) {
                 filesParam.forEach { fileElement ->
                     val obj = fileElement.jsonObject
-                    val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return@forEach
-                    val content = obj["content"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                    val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: error("缺少文件名称或内容")
+                    val content = obj["content"]?.jsonPrimitive?.contentOrNull ?: error("缺少文件名称或内容")
                     finalFiles[name] = content
                 }
             }
@@ -229,6 +229,7 @@ fun buildWriteFilesTool(conversationId: String? = null): Tool = Tool(
             error("No files to package. Provide 'files' array or use 'base_files':'previous' with 'edits'.")
         }
 
+        require(finalFiles.keys.all { me.rerere.rikkahub.data.ai.validEntry(it) }) { "文件名必须是有效的相对路径" }
         // Update cache with the final file contents (按 conversationId 隔离)
         WriteFilesCache.updateAll(convId, finalFiles)
 

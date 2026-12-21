@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -11,6 +11,7 @@ import me.rerere.highlight.Highlighter
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.ai.AILoggingManager
 import me.rerere.rikkahub.data.ai.tools.LocalTools
+import me.rerere.rikkahub.data.artifact.WorkArtifactRepository
 import me.rerere.rikkahub.data.event.AppEventBus
 import me.rerere.rikkahub.data.service.MemoryBankService
 import me.rerere.rikkahub.service.ChatService
@@ -25,6 +26,8 @@ import org.koin.dsl.module
 
 val appModule = module {
     single<Json> { JsonInstant }
+
+    single { WorkArtifactRepository(get<android.content.Context>().filesDir.resolve("work_artifacts")) }
 
     single {
         Highlighter(get())

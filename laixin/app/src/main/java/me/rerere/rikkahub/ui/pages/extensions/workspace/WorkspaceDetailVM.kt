@@ -79,6 +79,7 @@ class WorkspaceDetailVM(
     private val _terminalState = MutableStateFlow(WorkspaceTerminalState())
     val terminalState: StateFlow<WorkspaceTerminalState> = _terminalState.asStateFlow()
 
+    private var previewJob: Job? = null
     private var installJob: Job? = null
 
     init {
@@ -101,11 +102,13 @@ class WorkspaceDetailVM(
 
     fun switchArea(area: WorkspaceStorageArea) {
         if (_state.value.area == area) return
+        clearHtmlPreview()
         _state.value = _state.value.copy(area = area, currentPath = "")
         refreshFiles()
     }
 
     fun navigateTo(path: String) {
+        clearHtmlPreview()
         _state.value = _state.value.copy(currentPath = path)
         refreshFiles()
     }
@@ -144,26 +147,38 @@ class WorkspaceDetailVM(
 
     fun previewHtml(entry: WorkspaceFileEntry) {
         val workspace = _state.value.workspace ?: return
-        if (entry.isDirectory || entry.name.substringAfterLast('.', "").lowercase() !in setOf("html", "htm")) return
-        viewModelScope.launch {
+        if (entry.isDirectory || entry.name.substringAfterLast('.', "").lowercase() !in setOf("html", "htm", "svg")) return
+        val area = _state.value.area
+        clearHtmlPreview()
+        previewJob = viewModelScope.launch {
             _state.value = _state.value.copy(filesLoading = true, errorMessage = null)
-            val result = runCatching {
-                val size = repository.fileSize(workspace.id, _state.value.area, entry.path)
-                require(size <= MAX_HTML_PREVIEW_BYTES) { "HTML file is too large to preview (${size / 1024} KB). Export it to a browser instead." }
-                require(size >= 0L) { "HTML file size is invalid." }
-                val buffer = java.io.ByteArrayOutputStream(size.toInt())
-                repository.exportFile(workspace.id, _state.value.area, entry.path, buffer)
-                buffer.toString(Charsets.UTF_8.name())
-            }
-            _state.value = result.fold(
-                onSuccess = { _state.value.copy(filesLoading = false, previewPath = entry.path, previewContent = it) },
-                onFailure = { _state.value.copy(filesLoading = false, errorMessage = it.message) },
-            )
+            try {
+                val size = repository.fileSize(workspace.id, area, entry.path)
+                require(size in 1L..MAX_HTML_PREVIEW_BYTES) { "文件为空或超过 2 MB，请导出后查看" }
+                val buffer = object : java.io.ByteArrayOutputStream(size.toInt()) {
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        require(count.toLong() + len <= MAX_HTML_PREVIEW_BYTES) { "网页过大" }
+                        super.write(b, off, len)
+                    }
+                    override fun write(b: Int) {
+                        require(count < MAX_HTML_PREVIEW_BYTES) { "网页过大" }
+                        super.write(b)
+                    }
+                }
+                repository.exportFile(workspace.id, area, entry.path, buffer)
+                val html = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    buffer.toByteArray().decodeToString(throwOnInvalidSequence = true)
+                }
+                _state.value = _state.value.copy(filesLoading = false, previewPath = entry.path, previewContent = html)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { _state.value = _state.value.copy(filesLoading = false, errorMessage = e.message ?: "预览失败") }
         }
     }
 
     fun clearHtmlPreview() {
-        _state.value = _state.value.copy(previewPath = null, previewContent = null)
+        previewJob?.cancel()
+        previewJob = null
+        _state.value = _state.value.copy(previewPath = null, previewContent = null, filesLoading = false)
     }
 
     fun deleteFile(entry: WorkspaceFileEntry) {

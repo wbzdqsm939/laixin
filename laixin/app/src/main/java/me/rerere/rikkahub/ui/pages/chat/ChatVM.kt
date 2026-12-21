@@ -18,6 +18,11 @@ import androidx.core.net.toUri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import me.rerere.rikkahub.data.artifact.WorkDrafts
+import me.rerere.rikkahub.data.files.FileFolders
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -82,13 +87,82 @@ class ChatVM(
         .getConversationJobs()
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
+    private val initialized = kotlinx.coroutines.CompletableDeferred<Unit>()
+    private var lastWorkTicket: String? = null
+    private var recipient: Pair<String, String>? = null
+    private var workUrls = emptySet<String>()
+
+    private fun target() = conversation.value.assistantId.toString() to
+        settingsStore.settingsFlow.value.getCurrentChatModel()?.id.toString()
+
+    fun workRecipientMatches(): Boolean = recipient == null || recipient == target() ||
+        inputState.messageContent.none { part ->
+            (part is UIMessagePart.Document && part.url in workUrls) || (part is UIMessagePart.Image && part.url in workUrls)
+        }
+
+    fun acceptWork(ticket: String) {
+        if (ticket == lastWorkTicket) return
+        lastWorkTicket = ticket
+        viewModelScope.launch {
+            val created = mutableListOf<Long>()
+            try {
+                initialized.await()
+                val draft = checkNotNull(WorkDrafts.activate(ticket, _conversationId.toString())) { "临时草稿已过期，请从作品重新打开" }
+                val receiver = draft.assistantId to draft.modelId
+                check(kotlinx.coroutines.withTimeoutOrNull(3000L) {
+                    settingsStore.settingsFlow.first { !it.init && it.assistantId == conversation.value.assistantId }
+                } != null) { "接收助手已变化，未装入附件" }
+                fun checkTarget() {
+                    check(target() == receiver && settingsStore.settingsFlow.value.assistantId == conversation.value.assistantId) { "接收助手或模型已改变，请重新打开作品" }
+                    check(!chatService.hasLiveJob(_conversationId) && conversation.value.currentMessages.lastOrNull()?.getTools()?.none { it.isPending } != false) { "请先等待当前任务结束" }
+                    check(!inputState.isEditing() && inputState.isEmpty() && inputState.messageContent.isEmpty()) { "已有草稿，未覆盖，请从作品重新发起" }
+                }
+                checkTarget()
+                val doc = filesManager.saveManagedText(FileFolders.UPLOAD, draft.html, "index.html", "text/plain")
+                created.add(doc.id)
+                val source = filesManager.getFile(doc).toUri().toString()
+                val files = mutableListOf<UIMessagePart>(UIMessagePart.Document(source, "index.html", "text/plain", buildJsonObject {
+                    draft.workId?.let { put("laixinWork", it) }
+                    draft.version?.let { put("baseVersion", it) }
+                }))
+                val urls = mutableSetOf(source)
+                draft.screenshot?.let { bytes ->
+                    val image = filesManager.saveManagedFromBytes(FileFolders.UPLOAD, bytes, "preview.png", "image/png")
+                    created.add(image.id)
+                    val url = filesManager.getFile(image).toUri().toString()
+                    urls.add(url)
+                    files.add(UIMessagePart.Image(url))
+                }
+                checkTarget()
+                recipient = receiver
+                workUrls = urls
+                inputState.setMessageText(draft.prompt())
+                inputState.messageContent = files
+                created.clear()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { chatService.addError(e, _conversationId, title = "作品草稿准备失败") }
+            finally {
+                if (created.isNotEmpty()) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    created.forEach { runCatching { filesManager.delete(it) } }
+                }
+            }
+        }
+    }
+
     init {
         // 添加对话引用
         chatService.addConversationReference(_conversationId)
 
         // 初始化对话
         viewModelScope.launch {
-            chatService.initializeConversation(_conversationId)
+            try {
+                chatService.initializeConversation(_conversationId)
+                initialized.complete(Unit)
+            } catch (e: Exception) {
+                initialized.completeExceptionally(e)
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                chatService.addError(e, _conversationId, title = "对话载入失败")
+            }
         }
 
         // 记住对话ID, 方便下次启动恢复

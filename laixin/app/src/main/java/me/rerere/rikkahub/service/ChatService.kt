@@ -352,6 +352,8 @@ class ChatService(
         return getOrCreateSession(conversationId).state
     }
 
+    fun hasLiveJob(conversationId: Uuid) = sessions[conversationId]?.getJob() != null
+
     fun getGenerationJobStateFlow(conversationId: Uuid): Flow<Job?> {
         val session = sessions[conversationId] ?: return flowOf(null)
         return session.generationJob
@@ -380,9 +382,10 @@ class ChatService(
     // ---- 初始化对话 ----
 
     suspend fun initializeConversation(conversationId: Uuid) {
-        getOrCreateSession(conversationId) // 确保 session 存在
-        // 总是从数据库重新加载最新数据，确保能显示主动消息等新内容
-        val conversation = conversationRepo.getConversationById(conversationId)
+        val activeSession = getOrCreateSession(conversationId)
+        // 重新打开长任务时，避免旧的数据库快照覆盖仍在生成的消息。
+        val stored = conversationRepo.getConversationById(conversationId)
+        val conversation = if (activeSession.getJob() != null) activeSession.state.value else stored
         if (conversation != null) {
             updateConversation(conversationId, conversation)
             // 只有当前选中助手与该对话的助手不一致时才写 DataStore，
@@ -875,6 +878,9 @@ class ChatService(
         // session 需要在 runCatching 外声明，以便 .onSuccess 中也能访问 saveMutex
         val session = getOrCreateSession(conversationId)
 
+        val generationJob = kotlinx.coroutines.currentCoroutineContext()[Job]
+        var lastCheckpoint: List<UIMessage>? = null
+        var lastSave = 0L
         runCatching {
 
             // reset suggestions
@@ -917,10 +923,28 @@ class ChatService(
                 messages = originalForGeneration,
                 contextProjection = autoCompressProjection,
                 scheduledRun = owner!=null,
+                checkpoint = { snapshot ->
+                    if (owner == null && messageRange == null) {
+                        lastCheckpoint = snapshot
+                        // 已落地的工具每隔一段时间保存一次。未返回的同批工具只标记为未知，绝不自动重放。
+                        if (System.currentTimeMillis() - lastSave >= 5000L) {
+                            session.saveMutex.withLock {
+                                val current = session.state.value
+                                if (session.getJob() === generationJob && current.currentMessages.lastOrNull { it.role == MessageRole.USER }?.id == source &&
+                                    conversationRepo.existsConversationById(conversationId)) {
+                                    val tail = snapshot.last().finishPendingTools(::interruptTool)
+                                    conversationRepo.updateConversation(current.updateCurrentMessages(snapshot.dropLast(1) + tail))
+                                    lastSave = System.currentTimeMillis()
+                                }
+                            }
+                        }
+                    }
+                },
                 validTools = {
                     val live = settingsStore.settingsFlow.value
                     val current = live.getAssistantById(assistant.id)
                     (owner?.valid() != false) && current != null && current.toolRules == assistant.toolRules &&
+                        current.workspaceId == assistant.workspaceId && live.forceConfirmToolCalls == settings.forceConfirmToolCalls &&
                         current.workModeEnabled == assistant.workModeEnabled && current.mcpServers == assistant.mcpServers &&
                         current.externalMemoryIds == assistant.externalMemoryIds &&
                         live.externalMemories.filter { it.id in current.externalMemoryIds } ==
@@ -1032,7 +1056,9 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
                 },
                 pluginPromptInjections = pluginToolProvider.getPluginPromptInjections(),
                 conversationId = conversationId.toString(),
-            ).onCompletion {
+            ).onCompletion { cause ->
+                if (session.getJob() !== generationJob) return@onCompletion
+                session.processingStatus.value = null
                 // 取消 Live Update 通知
                 cancelLiveUpdateNotification(conversationId)
 
@@ -1046,7 +1072,8 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
                 updateConversation(conversationId, updatedConversation)
 
                 // Show notification if app is not in foreground
-                if (!isForeground.value && settings.displaySetting.enableNotificationOnMessageGeneration) {
+                if (cause == null && updatedConversation.currentMessages.lastOrNull()?.getTools()?.none { it.isPending } != false &&
+                    !isForeground.value && settings.displaySetting.enableNotificationOnMessageGeneration) {
                     sendGenerationDoneNotification(conversationId, senderName)
                 }
             }.collect { chunk ->
@@ -1069,6 +1096,26 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
             // 取消 Live Update 通知
             cancelLiveUpdateNotification(conversationId)
 
+            if (owner == null && messageRange == null) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching {
+                        session.saveMutex.withLock {
+                            val current = session.state.value
+                            if (session.getJob() !== generationJob || current.currentMessages.lastOrNull { it.role == MessageRole.USER }?.id != source ||
+                                !conversationRepo.existsConversationById(conversationId)) return@withLock
+                            val saved = lastCheckpoint
+                            val last = current.currentMessages.lastOrNull()
+                            val latest = if (saved != null && (last?.role != MessageRole.ASSISTANT ||
+                                    saved.last().getTools().count { it.isExecuted } > last.getTools().count { it.isExecuted })) {
+                                current.updateCurrentMessages(saved)
+                            } else current
+                            val tail = latest.currentMessages.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT } ?: return@withLock
+                            val finished = tail.finishPendingTools(::interruptTool).finishReasoning()
+                            saveConversation(conversationId, latest.updateCurrentMessages(latest.currentMessages.dropLast(1) + finished))
+                        }
+                    }.onFailure { saveError -> addError(saveError, conversationId, title = "中断记录保存失败") }
+                }
+            }
             it.printStackTrace()
             owner?.done?.complete(if(it is kotlinx.coroutines.CancellationException) "已取消" else "失败 · 模型请求异常，检查服务和网络")
             addError(it, conversationId, title = context.getString(R.string.error_title_generation))
@@ -1227,6 +1274,11 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
 
         updateConversation(conversationId, conversation.copy(messageNodes = messagesNodes))
     }
+
+    private fun interruptTool(tool: UIMessagePart.Tool) = tool.copy(
+        output = listOf(UIMessagePart.Text("""{"status":"cancelled","error":"任务中断，执行结果未知，请先检查实际状态，不要自动重放。"}""")),
+        approvalState = ToolApprovalState.Denied("任务中断，结果未知"),
+    )
 
     private fun cancelToolByUser(tool: UIMessagePart.Tool): UIMessagePart.Tool {
         return tool.copy(
@@ -2018,26 +2070,21 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
 
     // 停止当前会话生成任务（不清理会话缓存）
     suspend fun stopGeneration(conversationId: Uuid) {
-        val job = sessions[conversationId]?.getJob() ?: return
+        val session = sessions[conversationId] ?: return
+        val job = session.getJob() ?: return
+        session.processingStatus.value = "正在停止…"
         job.cancel()
-        runCatching { job.join() }
-
-        val currentConversation = getConversationFlow(conversationId).value
-        val lastNode = currentConversation.messageNodes.lastOrNull() ?: return
-        val lastMessage = lastNode.currentMessage
-        val updatedMessage = lastMessage.finishPendingTools(::cancelToolByUser)
-        if (updatedMessage == lastMessage) {
-            return
+        job.join()
+        session.saveMutex.withLock {
+            if (session.getJob() != null) return@withLock
+            session.processingStatus.value = null
+            val current = session.state.value
+            val last = current.currentMessages.lastOrNull() ?: return@withLock
+            val updated = last.finishPendingTools(::cancelToolByUser)
+            if (updated != last && conversationRepo.existsConversationById(conversationId)) {
+                saveConversation(conversationId, current.updateCurrentMessages(current.currentMessages.dropLast(1) + updated))
+            }
         }
-
-        val updatedConversation = currentConversation.copy(
-            messageNodes = currentConversation.messageNodes.dropLast(1) + lastNode.copy(
-                messages = lastNode.messages.map { message ->
-                    if (message.id == lastMessage.id) updatedMessage else message
-                }
-            )
-        )
-        saveConversation(conversationId, updatedConversation)
     }
 
     /**

@@ -1,6 +1,7 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources>
   <string name="about_page_github">Github</string>
+  <string name="about_page_license_terms">GNU AGPL v3 ライセンス全文 · 適用範囲と商用条件はプロジェクトの LICENSE を参照</string>
   <string name="about_page_license">ライセンス</string>
   <string name="about_page_system">システム</string>
   <string name="about_page_title">アプリについて</string>
@@ -335,6 +336,7 @@
   <string name="deep_thinking_seconds">%1$.1f 秒間思考中</string>
   <string name="delete">削除</string>
   <string name="donate_page_afdian_desc">🇨🇳ユーザー向け</string>
+  <string name="donate_page_unavailable">プロジェクトの支援情報はまだ公開されていません。</string>
   <string name="donate_page_donation_methods">寄付方法</string>
   <string name="donate_page_kofi_desc">グローバルユーザー向け</string>
   <string name="donate_page_sponsor_list">スポンサーリスト</string>
@@ -562,7 +564,7 @@
   <string name="regenerate">再生成</string>
   <string name="regenerate_confirm_message">このメッセージを再生成してもよろしいですか？</string>
   <string name="render_with_webview">WebViewで表示</string>
-  <string name="rikkahub_provider_description">公式の無料AIサービスです。ユーザーのスポンサー資金を使い、新規ユーザーのためのフォールバック用の一部無料モデルを提供します。APIキーは不要です。厳しいレート制限があります。独自のプロバイダーを購入済みの場合は、可能な限りそちらをご利用ください。</string>
+  <string name="rikkahub_provider_description">RikkaHub が提供する外部サービスです。利用時にはリクエストが提供元に送信されます。利用条件や制限は提供元が定めます。</string>
   <string name="safe_mode_assistants">アシスタント</string>
   <string name="safe_mode_copy">コピー</string>
   <string name="safe_mode_crash_report">クラッシュレポート</string>
@@ -829,7 +831,7 @@
   <string name="setting_page_search_title">検索サービス</string>
   <string name="setting_page_share">共有</string>
   <string name="setting_page_share_desc">このアプリを友達と共有</string>
-  <string name="setting_page_share_text">来信 - オープンソースAndroid AIアシスタント\n\nウェブサイト: https://github.com/sue1231513/orangechat</string>
+  <string name="setting_page_share_text">来信 · チャットや創作を支える Android 向け AI アシスタント</string>
   <string name="setting_page_sponsor_alert_confirm">寄付</string>
   <string name="setting_page_sponsor_alert_desc">アプリを100回以上起動しました！気に入っていただけたら、開発者をサポートしていただけると嬉しいです。</string>
   <string name="setting_page_sponsor_alert_dismiss">今はしない</string>
@@ -843,7 +845,7 @@
   <string name="setting_page_web_server_address_note_desc">LANアドレス: デバイスのWiFi IPを使用し、同じネットワーク上の他のデバイスからアクセス可能です。モバイルデータでは利用できません。
 ローカルアドレス: localhostを使用し、このデバイスのみでアクセス可能です。
 mDNSアドレス: .localホスト名を使用し、IPを知らなくても同じネットワーク上の他のデバイスから名前でアクセス可能です。</string>
-  <string name="setting_page_web_server_desc">Web経由でRikkaHubにアクセスできるようにする</string>
+  <string name="setting_page_web_server_desc">Web経由で来信にアクセスできるようにする</string>
   <string name="setting_page_web_server_error">エラー</string>
   <string name="setting_page_web_server_jwt_enable">認証を有効にする</string>
   <string name="setting_page_web_server_jwt_enable_desc">Webインターフェースにアクセスする際にパスワード認証が必要</string>

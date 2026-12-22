@@ -76,6 +76,7 @@ import me.rerere.hugeicons.stroke.WavingHand01
 import me.rerere.hugeicons.stroke.MessageMultiple01
 import me.rerere.hugeicons.stroke.Message01
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.utils.LaixinProject
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.isNotConfigured
 import me.rerere.rikkahub.data.files.FilesManager
@@ -365,7 +366,8 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
 
             item("aboutSettings") {
                 val context = LocalContext.current
-                val shareText = stringResource(R.string.setting_page_share_text)
+                val shareText = stringResource(R.string.setting_page_share_text) +
+                    if (LaixinProject.PUBLIC) "\n\n${LaixinProject.HOME}" else ""
                 val share = stringResource(R.string.setting_page_share)
                 val noShareApp = stringResource(R.string.setting_page_no_share_app)
                 CardGroup(
@@ -407,12 +409,14 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                         },
                         headlineContent = { Text(stringResource(R.string.setting_page_about)) },
                     )
-                    item(
-                        onClick = { context.openUrl("https://github.com/sue1231513/orangechat") },
-                        leadingContent = { Icon(HugeIcons.Book01, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_documentation_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_documentation)) },
-                    )
+                    if (LaixinProject.PUBLIC) {
+                        item(
+                            onClick = { context.openUrl(LaixinProject.DOCS) },
+                            leadingContent = { Icon(HugeIcons.Book01, null) },
+                            supportingContent = { Text(stringResource(R.string.setting_page_documentation_desc)) },
+                            headlineContent = { Text(stringResource(R.string.setting_page_documentation)) },
+                        )
+                    }
                     item(
                         onClick = { navController.navigate(Screen.Log) },
                         leadingContent = { Icon(HugeIcons.Bookshelf01, null) },

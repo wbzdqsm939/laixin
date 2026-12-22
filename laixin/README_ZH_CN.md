@@ -1,8 +1,7 @@
 <div align="center">
-  <img src="docs/icon.png" alt="橘瓣" width="120" />
-  <h1>橘瓣</h1>
-  <p><strong>基于 RikkaHub 的增强版 Android AI 聊天客户端</strong></p>
-  <p>在 RikkaHub 的基础上，加入更多实用工具与个性化能力 🍊💬</p>
+  <h1>来信 Laixin</h1>
+  <p><strong>写给后来者的礼物 · 原生 Android AI 客户端</strong></p>
+  <p>来信继承自橘瓣（OrangeChat），源自 RikkaHub，独立维护。</p>
 
   <p>
     简体中文 ·
@@ -14,6 +13,7 @@
 ---
 
 <div align="center">
+  <p>以下为上游界面示例，来信的实际界面以当前版本为准。</p>
   <img src="docs/img/chat.png" alt="聊天界面" width="140" />
   <img src="docs/img/desktop.png" alt="模型选择" width="440" />
   <img src="docs/img/assistants.png" alt="智能体" width="140" />
@@ -99,6 +99,11 @@
 - 核对部分实际产物，例如附件可读性、归档内容及工作区文件写入
 - 命令退出成功不代表项目已经完成；终端命令和系统目录不在工作区文件撤销范围内
 
+### 本地备份与恢复（预览功能已写入源码，尚未发布）
+
+- 选择本地备份后，先查看文件名、大小和包含的数据。预览不会替换当前数据；没有聊天数据库时会明确提示。确认恢复前请先另存当前数据，作品库中的网页仍需单独导出。
+- 预览按来信的本地备份结构检查文件，无法确认原应用或保证跨版本兼容。橘瓣、RikkaHub、Kelivo 和 Operit 的整包迁移仍在规划中。
+
 ---
 
 ## 🧭 后续发展方向
@@ -109,9 +114,9 @@
 
 ---
 
-## 🍊 橘瓣独有功能
+## 继承自橘瓣的功能记录
 
-> 以下为橘瓣在 RikkaHub 基础上新增或增强的功能
+> 以下为上游旧版的历史功能记录，未逐项核实来信当前版本是否仍提供对应功能，不作为现版本的功能清单或承诺。
 
 ### 🎨 个性化定制
 - **头像框** — 为 AI 助手头像添加装饰边框，打造独特视觉风格
@@ -140,6 +145,8 @@
 ---
 
 ## ✨ 继承自 RikkaHub 的功能
+
+> 以下为上游文档的历史能力记录，现版本的能力和限制以本文前面的“来信目前已经拥有的主要能力”为准。
 
 ### 🎨 精致体验
 - **Material You 设计** — 动态取色，跟随系统主题
@@ -187,15 +194,15 @@
 
 | 渠道 | 链接 |
 |------|------|
-| GitHub Releases | [sue1231513/orangechat/releases](https://github.com/sue1231513/orangechat/releases) |
-| 源码 | [github.com/sue1231513/orangechat](https://github.com/sue1231513/orangechat) |
+| 下载安装 | 暂未公开发行，请勿将上游安装包当作来信更新。 |
+| 源码 | [来信工程目录](./)（当前为私有仓库） |
 
 ---
 
 ## 🏗️ 项目架构
 
 ```
-橘瓣/
+laixin/
 ├── app/          # 主应用模块（UI、ViewModel、核心逻辑）
 ├── ai/           # AI SDK 抽象层（OpenAI / Google / Anthropic）
 ├── common/       # 通用工具与扩展
@@ -270,7 +277,7 @@
 
 喜欢这个项目？给个 Star ⭐
 
-[![Star History Chart](https://api.star-history.com/svg?repos=sue1231513/orangechat&type=Date)](https://star-history.com/#sue1231513/orangechat&Date)
+[来信项目首页](../README.md) · 仓库公开后再展示本项目的统计。
 
 ---
 

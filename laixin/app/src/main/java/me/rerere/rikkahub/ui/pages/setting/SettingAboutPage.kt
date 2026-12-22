@@ -8,7 +8,6 @@ package me.rerere.rikkahub.ui.pages.setting
 
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Code
-import me.rerere.hugeicons.stroke.Earth
 import me.rerere.hugeicons.stroke.File02
 import me.rerere.hugeicons.stroke.Github
 import me.rerere.hugeicons.stroke.SecurityCheck
@@ -50,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.utils.LaixinProject
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.easteregg.EmojiBurstHost
@@ -130,7 +130,7 @@ fun SettingAboutPage() {
                         )
 
                         Text(
-                            text = "橘瓣",
+                            text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.displaySmall,
                         )
                     }
@@ -167,27 +167,19 @@ fun SettingAboutPage() {
                     CardGroup(
                         modifier = Modifier.padding(horizontal = 8.dp),
                     ) {
+                        if (LaixinProject.PUBLIC) {
+                            item(
+                                onClick = { context.openUrl(LaixinProject.HOME) },
+                                leadingContent = { Icon(HugeIcons.Github, null) },
+                                supportingContent = { Text(LaixinProject.HOME) },
+                                headlineContent = { Text(stringResource(R.string.about_page_github)) },
+                            )
+                        }
                         item(
-                            onClick = { context.openUrl("https://github.com/sue1231513/orangechat") },
-                            leadingContent = { Icon(HugeIcons.Earth, null) },
-                            supportingContent = {
-                                Text("https://github.com/sue1231513/orangechat")
-                            },
-                            headlineContent = { Text(stringResource(R.string.about_page_website)) },
-                        )
-                        item(
-                            onClick = { context.openUrl("https://github.com/sue1231513/orangechat") },
-                            leadingContent = { Icon(HugeIcons.Github, null) },
-                            supportingContent = {
-                                Text("https://github.com/sue1231513/orangechat")
-                            },
-                            headlineContent = { Text(stringResource(R.string.about_page_github)) },
-                        )
-                        item(
-                            onClick = { context.openUrl("https://github.com/sue1231513/orangechat/blob/master/LICENSE") },
+                            onClick = { context.openUrl("https://www.gnu.org/licenses/agpl-3.0.html") },
                             leadingContent = { Icon(HugeIcons.File02, null) },
                             supportingContent = {
-                                Text("https://github.com/sue1231513/orangechat/blob/master/LICENSE")
+                                Text(stringResource(R.string.about_page_license_terms))
                             },
                             headlineContent = { Text(stringResource(R.string.about_page_license)) },
                         )

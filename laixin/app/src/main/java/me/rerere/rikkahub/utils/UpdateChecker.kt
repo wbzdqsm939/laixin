@@ -24,54 +24,76 @@ import me.rerere.rikkahub.BuildConfig
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-// 更新检查源：橘瓣自己的 GitHub Releases
-private const val GITHUB_OWNER = "sue1231513"
-private const val GITHUB_REPO = "orangechat"
-private const val API_URL = "https://api.github.com/repos/$GITHUB_OWNER/$GITHUB_REPO/releases/latest"
+// 项目公开并准备好发行包后，再开放应用内的仓库入口与检查。私有期间不发送请求。
+internal object LaixinProject {
+    const val PUBLIC = false
+    private const val REPOSITORY = "wbzdqsm939/laixin"
+    const val HOME = "https://github.com/$REPOSITORY"
+    const val DOCS = "$HOME/blob/main/laixin/README_ZH_CN.md"
+    const val RELEASES = "https://api.github.com/repos/$REPOSITORY/releases/latest"
+}
 
 class UpdateChecker(private val client: OkHttpClient) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun checkUpdate(): Flow<UiState<UpdateInfo>> = flow {
+    fun checkUpdate(): Flow<UiState<UpdateInfo>> = flow<UiState<UpdateInfo>> {
+        if (!LaixinProject.PUBLIC) {
+            emit(UiState.Idle)
+            return@flow
+        }
         emit(UiState.Loading)
-        emit(
-            UiState.Success(
-                data = try {
-                    val response = client.newCall(
-                        Request.Builder()
-                            .url(API_URL)
-                            .get()
-                            .addHeader(
-                                "User-Agent",
-                                "OrangeChat ${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE}"
+
+        val response = client.newCall(
+            Request.Builder()
+                .url(LaixinProject.RELEASES)
+                .get()
+                .addHeader(
+                    "User-Agent",
+                    "Laixin ${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE}"
+                )
+                .build()
+        ).await()
+
+        try {
+            // 公开后没有发行版本时也应结束加载；真实网络或限流错误仍然可见。
+            if (response.code == 404) {
+                emit(UiState.Idle)
+                return@flow
+            }
+            if (!response.isSuccessful) {
+                error("检查更新失败（${response.code}）")
+            }
+
+            val release = json.decodeFromString<GithubRelease>(response.body.string())
+            val version = release.tagName.removePrefix("v").removePrefix("V")
+            val downloads = release.assets.filter {
+                it.name.endsWith(".apk", ignoreCase = true) && it.size > 0 &&
+                    it.browserDownloadUrl.startsWith("${LaixinProject.HOME}/releases/download/")
+            }
+            if (downloads.isEmpty() || version.isBlank()) {
+                emit(UiState.Idle)
+                return@flow
+            }
+            emit(
+                UiState.Success(
+                    UpdateInfo(
+                        version = version,
+                        publishedAt = release.publishedAt,
+                        changelog = release.body.takeIf { !it.isNullOrBlank() }
+                            ?: "暂无更新说明",
+                        downloads = downloads.map { asset ->
+                            UpdateDownload(
+                                name = asset.name,
+                                url = asset.browserDownloadUrl,
+                                size = formatSize(asset.size)
                             )
-                            .build()
-                    ).await()
-                    if (response.isSuccessful) {
-                        val release = json.decodeFromString<GithubRelease>(response.body.string())
-                        // 将 GitHub Release 映射为 App 使用的 UpdateInfo 结构
-                        val version = release.tagName.removePrefix("v").removePrefix("V")
-                        UpdateInfo(
-                            version = version,
-                            publishedAt = release.publishedAt,
-                            changelog = release.body.takeIf { !it.isNullOrBlank() }
-                                ?: "暂无更新说明",
-                            downloads = release.assets.map { asset ->
-                                UpdateDownload(
-                                    name = asset.name,
-                                    url = asset.browserDownloadUrl,
-                                    size = formatSize(asset.size)
-                                )
-                            }
-                        )
-                    } else {
-                        throw Exception("Failed to fetch update info (HTTP ${response.code})")
-                    }
-                } catch (e: Exception) {
-                    throw Exception("Failed to fetch update info", e)
-                }
+                        }
+                    )
+                )
             )
-        )
+        } finally {
+            response.close()
+        }
     }.catch {
         emit(UiState.Error(it))
     }.flowOn(Dispatchers.IO)
@@ -96,7 +118,7 @@ class UpdateChecker(private val client: OkHttpClient) {
             dm.enqueue(request)
             // 你可以保存返回的downloadId到本地，以便后续查询下载进度或状态
         }.onFailure {
-            Toast.makeText(context, "Failed to update", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "下载更新失败", Toast.LENGTH_SHORT).show()
             context.openUrl(download.url) // 跳转到下载页面
         }
     }

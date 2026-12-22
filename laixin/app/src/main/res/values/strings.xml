@@ -1,5 +1,7 @@
 <?xml version='1.0' encoding='UTF-8'?>
 <resources>
+  <string name="about_page_private">项目主页暂未公开</string>
+  <string name="about_page_license_terms">GNU AGPL v3 全文 · 适用范围及商业许可见项目 LICENSE</string>
   <string name="about_page_github">Github</string>
   <string name="about_page_license">License</string>
   <string name="about_page_system">System</string>
@@ -8,7 +10,7 @@
   <string name="about_page_website">Website</string>
   <string name="about_page_upstream_name">RikkaHub</string>
   <string name="about_page_upstream_desc">https://github.com/rikkahub/rikkahub</string>
-  <string name="about_page_derivation_notice">本项目【来信】基于 RikkaHub 二次开发而成。来信是独立项目，其功能与问题由本项目自行维护。请不要因为本项目去打扰 RikkaHub 原作者以及各位开源贡献者。感谢他们的付出与开源精神。</string>
+  <string name="about_page_derivation_notice">来信继承自橘瓣（OrangeChat），源自 RE 及贡献者开发的 RikkaHub。感谢两个上游项目的作者和贡献者。来信独立维护，使用中遇到问题请联系来信开发者。</string>
   <string name="add">Add</string>
   <string name="app_name">来信</string>
   <string name="asr_button_content_description">Speech Recognition</string>
@@ -185,12 +187,12 @@
   <string name="backup_page_delete">Delete</string>
   <string name="backup_page_delete_failed">Delete failed: %s</string>
   <string name="backup_page_delete_success">Delete successful</string>
-  <string name="backup_page_export_desc">Export app data to a file</string>
+  <string name="backup_page_export_desc">Export selected data. Export saved works separately.</string>
   <string name="backup_page_exporting">Exporting...</string>
   <string name="backup_page_files">Files</string>
   <string name="backup_page_import_chatbox_desc">Import ChatBox provider configurations and full chat history</string>
   <string name="backup_page_import_cherry_studio_desc">Import Cherry Studio provider configurations</string>
-  <string name="backup_page_import_desc">Import local backup file</string>
+  <string name="backup_page_import_desc">Preview a local ZIP file before restoring</string>
   <string name="backup_page_import_export">Local</string>
   <string name="backup_page_import_from_chatbox">Import from ChatBox</string>
   <string name="backup_page_import_from_cherry_studio">Import from Cherry Studio</string>
@@ -218,6 +220,34 @@
   <string name="backup_page_restore_now">Restore</string>
   <string name="backup_page_restore_success">Restore successful</string>
   <string name="backup_page_restoring">Restoring...</string>
+  <string name="backup_page_inspect_title">Backup preview</string>
+  <string name="backup_page_inspect_source_native">Local backup structure detected; origin not verified</string>
+  <string name="backup_page_inspect_source_unknown">Preview only</string>
+  <string name="backup_page_inspect_summary">File: %1$s\nFormat: %2$s\nEntries: %3$d\nUncompressed size: %4$s\nContents: %5$s</string>
+  <string name="backup_page_inspect_component_none">nothing recognized</string>
+  <string name="backup_page_inspect_component_settings">settings</string>
+  <string name="backup_page_inspect_component_database">conversation database</string>
+  <string name="backup_page_inspect_component_wal">database log</string>
+  <string name="backup_page_inspect_component_shm">database shared memory</string>
+  <string name="backup_page_inspect_component_uploads">%1$d attachments</string>
+  <string name="backup_page_inspect_component_skills">%1$d skills files</string>
+  <string name="backup_page_inspect_component_plugins">%1$d plugin files</string>
+  <string name="backup_page_inspect_continue">Overwrite and restore</string>
+  <string name="backup_page_inspect_cancel">Cancel</string>
+  <string name="backup_page_inspecting">Checking backup…</string>
+  <string name="backup_page_inspect_plugin_settings">plugin settings</string>
+  <string name="backup_page_inspect_no_chats">This backup has no chat history.</string>
+  <string name="backup_page_inspect_skip_chats">Chat history is not selected on this device and will be skipped.</string>
+  <string name="backup_page_inspect_skip_files">Files are not selected on this device and will be skipped.</string>
+  <string name="backup_page_inspect_files">files with matching names</string>
+  <string name="backup_page_inspect_overwrite">Nothing has changed yet. Restoring will overwrite: %1$s.\nOnly continue with your own trusted backup. Export current data first. The works library is separate.</string>
+  <string name="backup_page_inspect_bad_path">Duplicate or invalid file paths. Restore blocked.</string>
+  <string name="backup_page_inspect_bad_plugin_settings">Plugin settings are invalid. Restore blocked.</string>
+  <string name="backup_page_inspect_bad_settings">Missing or unrecognized settings. Restore blocked.</string>
+  <string name="backup_page_inspect_bad_database">Missing or invalid chat database. Restore blocked.</string>
+  <string name="backup_page_inspect_unsupported">Unsupported archive layout. Restore blocked.</string>
+  <string name="backup_page_inspect_failed">Cannot preview this archive. Check the file and available space. Nothing was restored.</string>
+  <string name="backup_page_inspect_close">Close</string>
   <string name="backup_page_s3_access_key_id">Access Key ID</string>
   <string name="backup_page_s3_backup">S3 Backup</string>
   <string name="backup_page_s3_backup_files">S3 Backup Files</string>
@@ -342,6 +372,7 @@
   <string name="deep_thinking_seconds">Thought for %1$.1f seconds</string>
   <string name="delete">Delete</string>
   <string name="donate_page_afdian_desc">For 🇨🇳 users</string>
+  <string name="donate_page_unavailable">Project sponsorship is not available yet.</string>
   <string name="donate_page_donation_methods">Donation Methods</string>
   <string name="donate_page_kofi_desc">For Global Users</string>
   <string name="donate_page_sponsor_list">Sponsor List</string>
@@ -669,7 +700,7 @@
   <string name="regenerate">Regenerate</string>
   <string name="regenerate_confirm_message">Are you sure you want to regenerate this message?</string>
   <string name="render_with_webview">Render with WebView</string>
-  <string name="rikkahub_provider_description">Official free AI service, using user sponsorship funds to provide some free models for new users as fallback, no API key required. Has strict rate limits, if you have purchased your own provider, please use your own provider as much as possible.</string>
+  <string name="rikkahub_provider_description">Third-party RikkaHub service. When you use it, your requests go to its servers. Availability and limits are set by the provider.</string>
   <string name="safe_mode_assistants">Assistants</string>
   <string name="safe_mode_copy">Copy</string>
   <string name="safe_mode_crash_report">Crash Report</string>
@@ -945,7 +976,7 @@
   <string name="setting_page_search_title">Search Service</string>
   <string name="setting_page_share">Share</string>
   <string name="setting_page_share_desc">Share this app with friends</string>
-  <string name="setting_page_share_text">来信 - Open Source Android AI Assistant\n\nWebsite: https://github.com/sue1231513/orangechat</string>
+  <string name="setting_page_share_text">来信 · An AI assistant for chat, memories and creative work on Android</string>
   <string name="setting_page_sponsor_alert_confirm">Donate</string>
   <string name="setting_page_sponsor_alert_desc">You have launched the app over 100 times! If you enjoy using it, please consider supporting the developer.</string>
   <string name="setting_page_sponsor_alert_dismiss">Not Now</string>
@@ -957,7 +988,7 @@
   <string name="setting_page_web_server">Web Server</string>
   <string name="setting_page_web_server_address_note">Address Notes</string>
   <string name="setting_page_web_server_address_note_desc">LAN Address: Uses device WiFi IP, accessible to other devices on the same network. Unavailable on mobile data.\nLocal Address: Uses localhost, accessible on this device only.\nmDNS Address: Uses .local hostname, accessible by name from other devices on the same network without knowing the IP.</string>
-  <string name="setting_page_web_server_desc">Allow you access RikkaHub via Web</string>
+  <string name="setting_page_web_server_desc">Allow you to access Laixin via Web</string>
   <string name="setting_page_web_server_error">Error</string>
   <string name="setting_page_web_server_jwt_enable">Enable authentication</string>
   <string name="setting_page_web_server_jwt_enable_desc">Require password verification when accessing the web interface</string>
@@ -1229,13 +1260,13 @@
   <string name="legal_plugin_security_title">插件安全说明</string>
   <string name="legal_plugin_security_desc">第三方插件可能带来的风险</string>
 
-  <string name="disclaimer_user_agreement_text">欢迎使用来信（OrangeChat）。\n\n1. 协议范围\n本协议是您与来信开发者之间关于使用本软件及相关服务的协议。请您仔细阅读并理解本协议全部内容。一旦您安装、启动或以任何方式使用本软件，即视为您已阅读、理解并同意接受本协议全部条款的约束。\n\n2. 软件性质\n来信是一款开源 AI 客户端软件，基于 RikkaHub 二次开发，源代码遵循 GNU AGPL v3 许可协议发布。本软件本身不提供底层 AI 模型能力，所有对话内容均由您自行配置的第三方模型提供商生成。\n\n3. 用户账号与数据\n本软件主要在本地运行和存储您的对话数据。当您启用 Web 服务器、QQ/微信 Bot、Supabase 同步、插件或第三方服务时，数据可能按照您的配置离开本机。您应自行评估相关风险并妥善保管 API Key、密码等敏感信息。\n\n4. 用户行为规范\n您不得使用本软件从事任何违反法律法规、侵犯他人合法权益或干扰第三方服务正常运行的行为。您应对自己配置的助手提示词、工具、插件和外部服务承担全部责任。\n\n5. 知识产权\n本软件及其衍生作品的知识产权归开发者所有。第三方模型、插件、图标、字体等内容的知识产权归 respective 权利人所有。\n\n6. 责任限制\n在法律允许的最大范围内，开发者不对因使用或无法使用本软件而导致的任何直接、间接、偶然、特殊或继发性的损失承担责任。\n\n7. 协议修改\n开发者有权随时修改本协议，修改后的协议将在软件更新或公告时生效。如您继续使用本软件，视为接受修改后的协议。</string>
+  <string name="disclaimer_user_agreement_text">欢迎使用来信。\n\n1. 协议范围\n本协议是您与来信开发者之间关于使用本软件及相关服务的协议。请您仔细阅读并理解本协议全部内容。一旦您安装、启动或以任何方式使用本软件，即视为您已阅读、理解并同意接受本协议全部条款的约束。\n\n2. 软件性质\n来信是一款 AI 客户端，继承自橘瓣（OrangeChat），源自 RikkaHub。许可条款详见项目 LICENSE 文件。本软件本身不提供底层 AI 模型能力，所有对话内容均由您自行配置的第三方模型提供商生成。\n\n3. 用户账号与数据\n本软件主要在本地运行和存储您的对话数据。当您启用 Web 服务器、QQ/微信 Bot、Supabase 同步、插件或第三方服务时，数据可能按照您的配置离开本机。您应自行评估相关风险并妥善保管 API Key、密码等敏感信息。\n\n4. 用户行为规范\n您不得使用本软件从事任何违反法律法规、侵犯他人合法权益或干扰第三方服务正常运行的行为。您应对自己配置的助手提示词、工具、插件和外部服务承担全部责任。\n\n5. 知识产权\n本软件及其衍生作品的知识产权归开发者所有。第三方模型、插件、图标、字体等内容的知识产权归 respective 权利人所有。\n\n6. 责任限制\n在法律允许的最大范围内，开发者不对因使用或无法使用本软件而导致的任何直接、间接、偶然、特殊或继发性的损失承担责任。\n\n7. 协议修改\n开发者有权随时修改本协议，修改后的协议将在软件更新或公告时生效。如您继续使用本软件，视为接受修改后的协议。</string>
 
   <string name="disclaimer_privacy_policy_text">来信隐私政策\n\n1. 信息收集\n为了提供 AI 对话、系统工具、插件运行等服务，本软件可能在获得您授权后收集以下信息：\n- 设备型号、系统版本、应用版本等基本信息；\n- 您主动输入的对话、文件、图片等内容；\n- 在您开启相应权限后，位置、通知、短信、应用使用记录、相机、通讯录、日历、WiFi 信息等数据；\n- 崩溃日志和诊断信息（用于改进软件稳定性）。\n\n2. 信息使用\n上述信息仅用于向您提供本软件功能，不会出售给第三方。部分功能（如 Web 服务器、QQ/微信 Bot、Supabase 同步）会按照您的配置将数据发送到您指定的地址或服务。\n\n3. 信息共享\n除以下情形外，我们不会向第三方共享您的个人信息：\n- 获得您的明确同意；\n- 根据法律法规或政府主管部门要求；\n- 为保护开发者或用户的合法权益所必需。\n\n4. 信息安全\n我们采用本地存储、加密传输、权限最小化等措施保护您的数据，但互联网环境并非绝对安全，请您妥善保管敏感配置。\n\n5. 您的权利\n您可以随时在设置中关闭相关权限或删除本地数据。如需更多帮助，请通过 GitHub 提交 Issue。</string>
 
   <string name="disclaimer_disclaimer_text">重要提示：在使用来信前，请您务必认真阅读以下免责声明。\n\n1. AI 生成内容\n来信仅为 AI 模型的客户端，所有由 AI 生成的回复、建议、代码、图片等内容均不代表开发者的观点或立场。AI 可能产生错误、偏见、过时或不当信息，请您自行判断并核实，不要将其作为医疗诊断、法律意见、金融投资、专业咨询或任何重大决策的唯一依据。\n\n2. 权限与功能风险\n本软件申请了无障碍服务、短信读取、SIM 卡信息、WiFi 信息、设备存储、应用使用记录、定位、相机、日历、通知监听、闹钟、音乐控制、唤醒屏幕、设置壁纸、启动或锁定其他应用等权限。启用这些功能意味着您明确授权 AI 在特定场景下读取或控制您的设备和数据。请您仅在充分了解风险后开启，开发者不对因误操作、AI 误判或权限滥用导致的损失承担责任。\n\n3. 网络与数据外传\n开启 Web 服务器、QQ/微信 Bot、Supabase 数据同步、主动消息、设备事件追踪或插件等功能，可能导致您的对话内容、设备状态或隐私信息通过网络离开本机。请您确保网络环境可信，并自行承担由此带来的信息泄露风险。\n\n4. 插件与第三方服务\n插件运行在 QuickJS 沙箱中，但仍可访问网络和您已授权的系统数据。第三方插件不受开发者控制，可能存在恶意代码、后门或隐私收集行为。请您仅从可信来源安装插件，并自行对插件行为负责。\n\n5. 服务可用性\n开发者不保证软件在任何设备、任何网络环境下的可用性、稳定性或兼容性。软件更新、第三方 API 变动或设备限制可能导致部分功能失效。\n\n6. 未成年人\n如您是未成年人，请在监护人指导下使用本软件，并避免开启涉及敏感权限或外传数据的功能。</string>
 
-  <string name="legal_user_agreement_text">欢迎使用来信（OrangeChat）。\n\n1. 协议范围\n本协议是您与来信开发者之间关于使用本软件及相关服务的协议。请您仔细阅读并理解本协议全部内容。一旦您安装、启动或以任何方式使用本软件，即视为您已阅读、理解并同意接受本协议全部条款的约束。\n\n2. 软件性质\n来信是一款开源 AI 客户端软件，基于 RikkaHub 二次开发，源代码遵循 GNU AGPL v3 许可协议发布。本软件本身不提供底层 AI 模型能力，所有对话内容均由您自行配置的第三方模型提供商生成。\n\n3. 用户账号与数据\n本软件主要在本地运行和存储您的对话数据。当您启用 Web 服务器、QQ/微信 Bot、Supabase 同步、插件或第三方服务时，数据可能按照您的配置离开本机。您应自行评估相关风险并妥善保管 API Key、密码等敏感信息。\n\n4. 用户行为规范\n您不得使用本软件从事任何违反法律法规、侵犯他人合法权益或干扰第三方服务正常运行的行为。您应对自己配置的助手提示词、工具、插件和外部服务承担全部责任。\n\n5. 知识产权\n本软件及其衍生作品的知识产权归开发者所有。第三方模型、插件、图标、字体等内容的知识产权归 respective 权利人所有。\n\n6. 责任限制\n在法律允许的最大范围内，开发者不对因使用或无法使用本软件而导致的任何直接、间接、偶然、特殊或继发性的损失承担责任。\n\n7. 协议修改\n开发者有权随时修改本协议，修改后的协议将在软件更新或公告时生效。如您继续使用本软件，视为接受修改后的协议。</string>
+  <string name="legal_user_agreement_text">欢迎使用来信。\n\n1. 协议范围\n本协议是您与来信开发者之间关于使用本软件及相关服务的协议。请您仔细阅读并理解本协议全部内容。一旦您安装、启动或以任何方式使用本软件，即视为您已阅读、理解并同意接受本协议全部条款的约束。\n\n2. 软件性质\n来信是一款 AI 客户端，继承自橘瓣（OrangeChat），源自 RikkaHub。许可条款详见项目 LICENSE 文件。本软件本身不提供底层 AI 模型能力，所有对话内容均由您自行配置的第三方模型提供商生成。\n\n3. 用户账号与数据\n本软件主要在本地运行和存储您的对话数据。当您启用 Web 服务器、QQ/微信 Bot、Supabase 同步、插件或第三方服务时，数据可能按照您的配置离开本机。您应自行评估相关风险并妥善保管 API Key、密码等敏感信息。\n\n4. 用户行为规范\n您不得使用本软件从事任何违反法律法规、侵犯他人合法权益或干扰第三方服务正常运行的行为。您应对自己配置的助手提示词、工具、插件和外部服务承担全部责任。\n\n5. 知识产权\n本软件及其衍生作品的知识产权归开发者所有。第三方模型、插件、图标、字体等内容的知识产权归 respective 权利人所有。\n\n6. 责任限制\n在法律允许的最大范围内，开发者不对因使用或无法使用本软件而导致的任何直接、间接、偶然、特殊或继发性的损失承担责任。\n\n7. 协议修改\n开发者有权随时修改本协议，修改后的协议将在软件更新或公告时生效。如您继续使用本软件，视为接受修改后的协议。</string>
 
   <string name="legal_privacy_policy_text">来信隐私政策\n\n1. 信息收集\n为了提供 AI 对话、系统工具、插件运行等服务，本软件可能在获得您授权后收集以下信息：\n- 设备型号、系统版本、应用版本等基本信息；\n- 您主动输入的对话、文件、图片等内容；\n- 在您开启相应权限后，位置、通知、短信、应用使用记录、相机、通讯录、日历、WiFi 信息等数据；\n- 崩溃日志和诊断信息（用于改进软件稳定性）。\n\n2. 信息使用\n上述信息仅用于向您提供本软件功能，不会出售给第三方。部分功能（如 Web 服务器、QQ/微信 Bot、Supabase 同步）会按照您的配置将数据发送到您指定的地址或服务。\n\n3. 信息共享\n除以下情形外，我们不会向第三方共享您的个人信息：\n- 获得您的明确同意；\n- 根据法律法规或政府主管部门要求；\n- 为保护开发者或用户的合法权益所必需。\n\n4. 信息安全\n我们采用本地存储、加密传输、权限最小化等措施保护您的数据，但互联网环境并非绝对安全，请您妥善保管敏感配置。\n\n5. 您的权利\n您可以随时在设置中关闭相关权限或删除本地数据。如需更多帮助，请通过 GitHub 提交 Issue。</string>
 

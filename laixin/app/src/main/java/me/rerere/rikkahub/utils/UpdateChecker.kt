@@ -49,7 +49,7 @@ class UpdateChecker(private val client: OkHttpClient) {
                 .get()
                 .addHeader(
                     "User-Agent",
-                    "Laixin ${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE}"
+                    "Inkwell ${BuildConfig.VERSION_NAME} #${BuildConfig.VERSION_CODE}"
                 )
                 .build()
         ).await()

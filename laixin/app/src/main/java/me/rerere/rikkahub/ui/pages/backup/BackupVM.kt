@@ -6,7 +6,14 @@
 
 package me.rerere.rikkahub.ui.pages.backup
 
+import android.content.Context
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import me.rerere.rikkahub.data.sync.importer.BackupInspection
+import me.rerere.rikkahub.data.sync.importer.OrangeBackupImporter
+import me.rerere.rikkahub.plugin.repository.PluginRepository
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +39,7 @@ class BackupVM(
     private val webDavSync: WebDavSync,
     private val s3Sync: S3Sync,
     private val conversationRepository: ConversationRepository,
+    private val plugins: PluginRepository,
 ) : ViewModel() {
     val settings = settingsStore.settingsFlow.stateIn(
         scope = viewModelScope,
@@ -88,10 +96,14 @@ class BackupVM(
     }
 
     suspend fun exportToFile(): File {
-        val file = webDavSync.prepareBackupFile(settings.value.webDavConfig.copy())
-        recordBackupTime()
-        return file
+        check(!settings.value.init)
+        return webDavSync.prepareBackupFile(settings.value.webDavConfig.copy())
     }
+
+    internal var orangeReady by mutableStateOf(false)
+
+    internal suspend fun prepareOrange(context: Context, file: File, report: BackupInspection) =
+        OrangeBackupImporter(context, settingsStore, plugins).prepare(file, report)
 
     suspend fun restoreFromLocalFile(file: File) {
         webDavSync.restoreFromLocalFile(file, settings.value.webDavConfig)
@@ -198,7 +210,7 @@ class BackupVM(
         s3Sync.deleteS3BackupFile(settings.value.s3Config, item)
     }
 
-    private suspend fun recordBackupTime() {
+    internal suspend fun recordBackupTime() {
         settingsStore.update { settings ->
             settings.copy(
                 backupReminderConfig = settings.backupReminderConfig.copy(

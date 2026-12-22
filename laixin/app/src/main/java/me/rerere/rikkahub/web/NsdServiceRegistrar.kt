@@ -69,7 +69,7 @@ class NsdServiceRegistrar(
                 serviceType,
                 serviceName,
                 port,
-                "Laixin Web Server"
+                "Inkwell Web Server"
             )
             mdns.registerService(serviceInfo)
 

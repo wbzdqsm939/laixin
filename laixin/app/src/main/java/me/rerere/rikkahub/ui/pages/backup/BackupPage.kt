@@ -131,7 +131,7 @@ fun BackupPage(vm: BackupVM = koinViewModel()) {
         }
     }
 
-    if (showRestartDialog) {
-        BackupDialog()
+    if (showRestartDialog || vm.orangeReady) {
+        BackupDialog(orange = vm.orangeReady)
     }
 }

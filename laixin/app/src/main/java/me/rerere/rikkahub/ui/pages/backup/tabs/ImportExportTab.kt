@@ -42,8 +42,6 @@ import androidx.compose.ui.unit.dp
 import com.dokar.sonner.ToastType
 import java.io.File
 import java.io.FileInputStream
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +56,8 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.WebDavConfig
 import me.rerere.rikkahub.data.datastore.migration.SettingsJsonMigrator
+import me.rerere.rikkahub.data.sync.BackupNames
+import me.rerere.rikkahub.data.sync.importer.OrangeDraft
 import me.rerere.rikkahub.data.sync.importer.BackupFileInspector
 import me.rerere.rikkahub.data.sync.importer.BackupInspection
 import me.rerere.rikkahub.data.sync.importer.BackupIssue
@@ -72,6 +72,8 @@ private data class PendingBackup(
     val file: File,
     val inspection: BackupInspection,
     val items: Set<WebDavConfig.BackupItem>,
+    val orange: Boolean,
+    val draft: OrangeDraft?,
 )
 
 private fun Context.backupName(uri: Uri): String {
@@ -125,13 +127,14 @@ fun ImportExportTab(
     var isExporting by remember { mutableStateOf(false) }
     var isRestoring by remember { mutableStateOf(false) }
 
-    // 导入类型：local 为本地备份，chatbox 为 Chatbox 导入，cherry 为 Cherry Studio 导入
+    // 文件选择器返回后保留用户选择的来源，不依赖文件名判断客户端。
     var importType by rememberSaveable { mutableStateOf("local") }
     var pending by remember { mutableStateOf<PendingBackup?>(null) }
     var previewing by remember { mutableStateOf(false) }
-    val busy = isExporting || isRestoring || pending != null
+    val busy = isExporting || isRestoring || pending != null || vm.orangeReady
 
     fun discardPreview() {
+        pending?.draft?.discard()
         pending?.file?.delete()
         pending = null
     }
@@ -157,6 +160,19 @@ fun ImportExportTab(
     fun confirmRestore() {
         val selected = pending ?: return
         if (!selected.inspection.canRestoreNative || isRestoring || isExporting) return
+        if (selected.orange) {
+            val draft = selected.draft ?: return
+            try {
+                draft.confirm()
+                vm.orangeReady = true
+                pending = null
+                selected.file.delete()
+            } catch (_: Exception) {
+                discardPreview()
+                failed(false)
+            }
+            return
+        }
         if (selected.items != vm.settings.value.webDavConfig.items.toSet() || !selected.file.isFile) {
             discardPreview()
             failed(true)
@@ -186,32 +202,26 @@ fun ImportExportTab(
         uri?.let { targetUri ->
             scope.launch {
                 isExporting = true
-                runCatching {
-                    // 导出文件
-                    val exportFile = vm.exportToFile()
-
-                    // 复制到用户选择的位置
-                    context.contentResolver.openOutputStream(targetUri)?.use { outputStream ->
-                        FileInputStream(exportFile).use { inputStream ->
-                            inputStream.copyTo(outputStream)
+                try {
+                    withContext(Dispatchers.IO) {
+                        val exportFile = vm.exportToFile()
+                        try {
+                            checkNotNull(context.contentResolver.openOutputStream(targetUri, "wt")).use { output ->
+                                FileInputStream(exportFile).use { it.copyTo(output) }
+                            }
+                            vm.recordBackupTime()
+                        } finally {
+                            exportFile.delete()
                         }
                     }
-
-                    // 清理临时文件
-                    exportFile.delete()
-
-                    toaster.show(
-                        context.getString(R.string.backup_page_backup_success),
-                        type = ToastType.Success
-                    )
-                }.onFailure { e ->
-                    e.printStackTrace()
-                    toaster.show(
-                        context.getString(R.string.backup_page_restore_failed, e.message ?: ""),
-                        type = ToastType.Error
-                    )
+                    toaster.show(context.getString(R.string.backup_page_backup_success), type = ToastType.Success)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    toaster.show(context.getString(R.string.backup_page_export_error), type = ToastType.Error)
+                } finally {
+                    isExporting = false
                 }
-                isExporting = false
             }
         }
     }
@@ -222,10 +232,12 @@ fun ImportExportTab(
         val type = importType
         if (uri != null && !busy) {
             scope.launch {
-                val local = type == "local"
+                val orange = type == "orange"
+                val local = type == "local" || orange
                 isRestoring = true
                 previewing = local
                 var temporary: File? = null
+                var draft: OrangeDraft? = null
                 try {
                     val inspection = withContext(Dispatchers.IO) {
                         val suffix = if (type == "chatbox") ".json" else ".zip"
@@ -234,24 +246,32 @@ fun ImportExportTab(
                         context.copyForImport(uri, file, local)
                         if (!local) return@withContext null
                         val job = currentCoroutineContext()
-                        BackupFileInspector.inspect(
+                        val report = BackupFileInspector.inspect(
                             file = file,
                             displayName = context.backupName(uri),
                             checkActive = { job.ensureActive() },
                             validateSettings = { raw ->
                                 // 复用原恢复器的解码方式，只在内存检查，不写入设置或数据库。
                                 JsonInstant.decodeFromString<Settings>(SettingsJsonMigrator.migrate(raw))
-                                true
+                                    .searchServices.isNotEmpty()
                             },
                             validatePluginSettings = { raw ->
                                 JsonInstant.decodeFromString<PluginSettingsExport>(raw)
                                 true
                             },
                         )
+                        if (orange && report.canRestoreNative) {
+                            draft = vm.prepareOrange(context.applicationContext, file, report)
+                        }
+                        report
                     }
                     val file = checkNotNull(temporary)
                     if (local) {
-                        pending = PendingBackup(file, checkNotNull(inspection), vm.settings.value.webDavConfig.items.toSet())
+                        val items = if (orange) WebDavConfig.BackupItem.entries.toSet()
+                        else vm.settings.value.webDavConfig.items.toSet()
+                        pending = PendingBackup(file, checkNotNull(inspection), items, orange, draft)
+                        draft = null
+                        if (orange) file.delete()
                         temporary = null // 所有权转到预览，关闭或确认后删除。
                     } else {
                         when (type) {
@@ -264,8 +284,11 @@ fun ImportExportTab(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    failed(local)
+                    if (orange && temporary != null) {
+                        toaster.show(context.getString(R.string.backup_page_orange_db_error), type = ToastType.Error)
+                    } else failed(local)
                 } finally {
+                    draft?.discard()
                     temporary?.delete()
                     previewing = false
                     isRestoring = false
@@ -290,9 +313,7 @@ fun ImportExportTab(
                 item(
                     onClick = if (!busy) {
                         {
-                            val timestamp = LocalDateTime.now()
-                                .format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
-                            createDocumentLauncher.launch("laixin_backup_$timestamp.zip")
+                            createDocumentLauncher.launch(BackupNames.newName())
                         }
                     } else null,
                     headlineContent = { Text(stringResource(R.string.backup_page_local_backup_export)) },
@@ -324,7 +345,7 @@ fun ImportExportTab(
                     headlineContent = { Text(stringResource(R.string.backup_page_local_backup_import)) },
                     supportingContent = {
                         Text(
-                            if (previewing) {
+                            if (previewing && importType == "local") {
                                 stringResource(R.string.backup_page_inspecting)
                             } else if (isRestoring && importType == "local") {
                                 stringResource(R.string.backup_page_importing)
@@ -352,6 +373,31 @@ fun ImportExportTab(
 
         item {
             CardGroup {
+                item(
+                    onClick = if (!busy) {
+                        {
+                            importType = "orange"
+                            openDocumentLauncher.launch(
+                                arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")
+                            )
+                        }
+                    } else null,
+                    headlineContent = { Text(stringResource(R.string.backup_page_import_from_orange)) },
+                    supportingContent = {
+                        Text(stringResource(
+                            if (previewing && importType == "orange") R.string.backup_page_inspecting
+                            else R.string.backup_page_orange_desc
+                        ))
+                    },
+                    leadingContent = {
+                        if (isRestoring && importType == "orange") {
+                            CircularWavyProgressIndicator(modifier = Modifier.size(24.dp))
+                        } else {
+                            Icon(HugeIcons.FileImport, null)
+                        }
+                    },
+                )
+
                 item(
                     onClick = if (!busy) {
                         {
@@ -393,7 +439,9 @@ fun ImportExportTab(
 
     pending?.let { selected ->
         val inspection = selected.inspection
-        val sourceLabel = if (inspection.canRestoreNative) {
+        val sourceLabel = if (selected.orange && inspection.canRestoreNative) {
+            stringResource(R.string.backup_page_orange_format)
+        } else if (inspection.canRestoreNative) {
             stringResource(R.string.backup_page_inspect_source_native)
         } else {
             stringResource(R.string.backup_page_inspect_source_unknown)
@@ -419,7 +467,10 @@ fun ImportExportTab(
 
         AlertDialog(
             onDismissRequest = { discardPreview() },
-            title = { Text(stringResource(R.string.backup_page_inspect_title)) },
+            title = {
+                Text(stringResource(if (selected.orange) R.string.backup_page_import_from_orange
+                else R.string.backup_page_inspect_title))
+            },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(
@@ -444,17 +495,28 @@ fun ImportExportTab(
                         }))
                     } else {
                         val targets = mutableListOf(stringResource(R.string.backup_page_inspect_component_settings))
-                        if (!inspection.hasDatabase) {
+                        if (selected.orange) {
+                            Text(stringResource(if (inspection.hasDatabase) R.string.backup_page_orange_warning
+                            else R.string.backup_page_orange_settings_only))
+                            if (inspection.pluginCount > 0 || inspection.hasPluginSettings) {
+                                Text(stringResource(R.string.backup_page_orange_plugins))
+                            }
+                            Text(stringResource(R.string.backup_page_orange_protection))
+                            val missing = selected.draft?.missing ?: 0
+                            if (missing > 0) Text(stringResource(R.string.backup_page_orange_missing, missing))
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
+                        if (!inspection.hasDatabase && !selected.orange) {
                             Text(stringResource(R.string.backup_page_inspect_no_chats))
-                        } else if (WebDavConfig.BackupItem.DATABASE in selected.items) {
+                        } else if (inspection.hasDatabase && WebDavConfig.BackupItem.DATABASE in selected.items) {
                             targets += stringResource(R.string.backup_page_inspect_component_database)
-                        } else {
+                        } else if (inspection.hasDatabase) {
                             Text(stringResource(R.string.backup_page_inspect_skip_chats))
                         }
                         if (inspection.hasPluginSettings) {
                             targets += stringResource(R.string.backup_page_inspect_plugin_settings)
                         }
-                        if (inspection.uploadCount + inspection.skillCount + inspection.pluginCount > 0) {
+                        if (inspection.uploadCount + inspection.skillCount > 0 || (!selected.orange && inspection.pluginCount > 0)) {
                             if (WebDavConfig.BackupItem.FILES in selected.items) {
                                 targets += stringResource(R.string.backup_page_inspect_files)
                             } else {
@@ -468,7 +530,8 @@ fun ImportExportTab(
             confirmButton = {
                 if (inspection.canRestoreNative) {
                     Button(onClick = { confirmRestore() }) {
-                        Text(stringResource(R.string.backup_page_inspect_continue))
+                        Text(stringResource(if (selected.orange) R.string.backup_page_orange_confirm
+                        else R.string.backup_page_inspect_continue))
                     }
                 } else {
                     TextButton(onClick = { discardPreview() }) {

@@ -178,8 +178,19 @@ class PluginRepository(
     /**
      * 导入插件配置（追加/覆盖现有配置）
      */
+    internal suspend fun stagePluginSettings(export: PluginSettingsExport, file: java.io.File) {
+        val disabled = (export.enabled.keys + export.configs.keys).associateWith { false }
+        me.rerere.rikkahub.data.sync.importer.stagePreferences(file, context.dataStore) {
+            writePluginSettings(export.copy(enabled = disabled), it)
+        }
+    }
+
     suspend fun importPluginSettings(export: PluginSettingsExport) {
-        context.dataStore.edit { prefs ->
+        writePluginSettings(export, context.dataStore)
+    }
+
+    private suspend fun writePluginSettings(export: PluginSettingsExport, store: DataStore<Preferences>) {
+        store.edit { prefs ->
             export.enabled.forEach { (pluginId, enabled) ->
                 prefs[booleanPreferencesKey("plugin_enabled_$pluginId")] = enabled
             }

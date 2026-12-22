@@ -15,18 +15,18 @@ import me.rerere.rikkahub.R
 import kotlin.system.exitProcess
 
 @Composable
-fun BackupDialog() {
+fun BackupDialog(orange: Boolean = false) {
     AlertDialog(
         onDismissRequest = {},
-        title = { Text(stringResource(R.string.backup_page_restart_app)) },
-        text = { Text(stringResource(R.string.backup_page_restart_desc)) },
+        title = { Text(stringResource(if (orange) R.string.backup_page_import_from_orange else R.string.backup_page_restart_app)) },
+        text = { Text(stringResource(if (orange) R.string.backup_page_orange_ready else R.string.backup_page_restart_desc)) },
         confirmButton = {
             Button(
                 onClick = {
                     exitProcess(0)
                 }
             ) {
-                Text(stringResource(R.string.backup_page_restart_app))
+                Text(stringResource(if (orange) R.string.backup_page_orange_exit else R.string.backup_page_restart_app))
             }
         },
     )

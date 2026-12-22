@@ -441,7 +441,19 @@ class SettingsStore(
             return
         }
         settingsFlow.value = settings
-        dataStore.edit { preferences ->
+        writeSettings(settings, dataStore)
+    }
+
+    internal suspend fun stageSettings(settings: Settings, file: java.io.File) {
+        require(!settings.init && settings.searchServices.isNotEmpty())
+        me.rerere.rikkahub.data.sync.importer.stagePreferences(file, dataStore) { writeSettings(settings, it) }
+    }
+
+    private suspend fun writeSettings(
+        settings: Settings,
+        store: androidx.datastore.core.DataStore<androidx.datastore.preferences.core.Preferences>,
+    ) {
+        store.edit { preferences ->
             preferences[DYNAMIC_COLOR] = settings.dynamicColor
             preferences[THEME_ID] = settings.themeId
             preferences[CUSTOM_THEMES] = JsonInstant.encodeToString(settings.customThemes)

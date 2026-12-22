@@ -57,62 +57,66 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
+internal fun buildAppDatabase(context: Context, name: String, importing: Boolean = false): AppDatabase =
+    Room.databaseBuilder(context, AppDatabase::class.java, name)
+        .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+        .addMigrations(Migration_6_7, Migration_11_12, Migration_13_14, Migration_14_15, Migration_15_16, Migration_19_20, Migration_20_21, Migration_21_22, Migration_23_24, Migration_24_25, Migration_25_26)
+        .addCallback(object : RoomDatabase.Callback() {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                check(!importing) { "Cannot replace an imported database with a new one" }
+            }
+
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                val dictDir = SimpleDictManager.extractDict(context)
+                val cursor = db.query("SELECT jieba_dict(?)", arrayOf(dictDir.absolutePath))
+                cursor.use {
+                    if (it.moveToFirst()) {
+                        val result = it.getString(0)
+                        val success = result?.trimEnd('/') == dictDir.absolutePath.trimEnd('/')
+                        if (!success) {
+                            android.util.Log.e(
+                                "DataSourceModule",
+                                "jieba_dict failed: $result, path=${dictDir.absolutePath}"
+                            )
+                        }
+                    }
+                }
+                db.execSQL(
+                    """
+                    CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(
+                        text,
+                        node_id UNINDEXED,
+                        message_id UNINDEXED,
+                        conversation_id UNINDEXED,
+                        title UNINDEXED,
+                        update_at UNINDEXED,
+                        tokenize = 'simple'
+                    )
+                    """.trimIndent()
+                )
+            }
+        })
+        .openHelperFactory(
+            RequerySQLiteOpenHelperFactory(
+                listOf(
+            RequerySQLiteOpenHelperFactory.ConfigurationOptions { options ->
+                options.customExtensions.add(
+                    SQLiteCustomExtension(
+                        context.applicationInfo.nativeLibraryDir + "/libsimple",
+                        null
+                    )
+                )
+                options
+            }
+        )))
+        .build()
+
 val dataSourceModule = module {
     single {
         SettingsStore(context = get(), scope = get())
     }
 
-    single {
-        val context: Context = get()
-        Room.databaseBuilder(context, AppDatabase::class.java, "rikka_hub")
-            .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-            .addMigrations(Migration_6_7, Migration_11_12, Migration_13_14, Migration_14_15, Migration_15_16, Migration_19_20, Migration_20_21, Migration_21_22, Migration_23_24, Migration_24_25, Migration_25_26)
-            .addCallback(object : RoomDatabase.Callback() {
-                override fun onOpen(db: SupportSQLiteDatabase) {
-                    val dictDir = SimpleDictManager.extractDict(context)
-                    val cursor = db.query("SELECT jieba_dict(?)", arrayOf(dictDir.absolutePath))
-                    cursor.use {
-                        if (it.moveToFirst()) {
-                            val result = it.getString(0)
-                            val success = result?.trimEnd('/') == dictDir.absolutePath.trimEnd('/')
-                            if (!success) {
-                                android.util.Log.e(
-                                    "DataSourceModule",
-                                    "jieba_dict failed: $result, path=${dictDir.absolutePath}"
-                                )
-                            }
-                        }
-                    }
-                    db.execSQL(
-                        """
-                        CREATE VIRTUAL TABLE IF NOT EXISTS message_fts USING fts5(
-                            text,
-                            node_id UNINDEXED,
-                            message_id UNINDEXED,
-                            conversation_id UNINDEXED,
-                            title UNINDEXED,
-                            update_at UNINDEXED,
-                            tokenize = 'simple'
-                        )
-                        """.trimIndent()
-                    )
-                }
-            })
-            .openHelperFactory(
-                RequerySQLiteOpenHelperFactory(
-                    listOf(
-                RequerySQLiteOpenHelperFactory.ConfigurationOptions { options ->
-                    options.customExtensions.add(
-                        SQLiteCustomExtension(
-                            context.applicationInfo.nativeLibraryDir + "/libsimple",
-                            null
-                        )
-                    )
-                    options
-                }
-            )))
-            .build()
-    }
+    single { buildAppDatabase(get(), "rikka_hub") }
 
     single {
         AssistantTemplateLoader(settingsStore = get())
@@ -224,7 +228,7 @@ val dataSourceModule = module {
                     .addHeader(HttpHeaders.AcceptLanguage, acceptLang)
 
                 if (originalRequest.header(HttpHeaders.UserAgent) == null) {
-                    requestBuilder.addHeader(HttpHeaders.UserAgent, "RikkaHub-Android/${BuildConfig.VERSION_NAME}")
+                    requestBuilder.addHeader(HttpHeaders.UserAgent, "Inkwell-Android/${BuildConfig.VERSION_NAME}")
                 }
 
                 chain.proceed(requestBuilder.build())

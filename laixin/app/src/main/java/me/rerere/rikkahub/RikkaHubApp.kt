@@ -71,6 +71,7 @@ class RikkaHubApp : Application() {
     override fun onCreate() {
         super.onCreate()
         INSTANCE = this
+        me.rerere.rikkahub.data.sync.importer.applyOrangeBackupOnStart(this)
         // 定时任务的闹钟存在系统里，重装/清数据后会没，每次起进程都补排一次；失败不影响启动
         runCatching {
             me.rerere.rikkahub.data.scheduledtask.ScheduledTaskScheduler.rescheduleAll(this)

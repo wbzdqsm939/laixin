@@ -150,7 +150,7 @@ class McpOAuthClient(
         val body = json.encodeToString(
             ClientRegistrationRequest.serializer(),
             ClientRegistrationRequest(
-                clientName = clientName.ifBlank { "RikkaHub" },
+                clientName = clientName.ifBlank { "Inkwell" },
                 redirectUris = listOf(redirectUri),
                 scope = scope,
             )

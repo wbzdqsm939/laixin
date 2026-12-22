@@ -18,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import org.koin.core.context.GlobalContext
@@ -26,7 +27,7 @@ class SupabaseSyncService : Service() {
 
     companion object {
         private const val TAG = "SupabaseSyncService"
-        const val ACTION_SUPABASE_SYNC = "me.rerere.orangechat.SUPABASE_SYNC"
+        const val ACTION_SUPABASE_SYNC = "${BuildConfig.APPLICATION_ID}.SUPABASE_SYNC"
         private const val REQUEST_CODE = 10002
         private const val INTERVAL_MS = 15 * 60 * 1000L // 15 minutes
 

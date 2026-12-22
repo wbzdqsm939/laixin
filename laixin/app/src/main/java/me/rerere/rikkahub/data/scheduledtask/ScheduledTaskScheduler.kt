@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
+import me.rerere.rikkahub.BuildConfig
 import java.time.LocalDateTime
 
 /**
@@ -22,7 +23,7 @@ import java.time.LocalDateTime
  */
 object ScheduledTaskScheduler {
     private const val TAG = "ScheduledTaskAlarm"
-    const val ACTION_FIRE = "me.rerere.orangechat.SCHEDULED_TASK_FIRE"
+    const val ACTION_FIRE = "${BuildConfig.APPLICATION_ID}.SCHEDULED_TASK_FIRE"
     const val EXTRA_TASK_ID = "task_id"
     const val EXTRA_TASK_NAME = "task_name"
 

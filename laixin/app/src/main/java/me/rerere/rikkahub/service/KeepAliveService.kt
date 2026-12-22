@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.RouteActivity
 
@@ -49,7 +50,7 @@ class KeepAliveService : Service() {
         // 前台服务通知 ID
         private const val NOTIFICATION_ID = 30001
         // 自启动广播 Action
-        const val ACTION_RESTART_KEEP_ALIVE = "me.rerere.orangechat.RESTART_KEEP_ALIVE"
+        const val ACTION_RESTART_KEEP_ALIVE = "${BuildConfig.APPLICATION_ID}.RESTART_KEEP_ALIVE"
 
         /**
          * 检查服务是否正在运行（高版本系统 getRunningServices 可能受限，仅作参考）

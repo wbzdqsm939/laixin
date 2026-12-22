@@ -139,7 +139,7 @@
 
         <data
           android:host="shortcut"
-          android:scheme="rikkahub" />
+          android:scheme="${applicationId}" />
       </intent-filter>
     </activity>
     <activity
@@ -155,7 +155,7 @@
 
         <data
           android:host="mcp-oauth-callback"
-          android:scheme="rikkahub" />
+          android:scheme="${applicationId}" />
       </intent-filter>
     </activity>
     <!-- Fingerprint: verify_fingerprint 工具的透明宿主 Activity, 承载系统 BiometricPrompt -->
@@ -199,7 +199,7 @@
       android:name=".data.service.ProactiveMessageReceiver"
       android:exported="false">
       <intent-filter>
-        <action android:name="me.rerere.orangechat.PROACTIVE_MESSAGE" />
+        <action android:name="${applicationId}.PROACTIVE_MESSAGE" />
         <action android:name="android.intent.action.BOOT_COMPLETED" />
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
         <action android:name="android.intent.action.TIME_SET" />
@@ -264,7 +264,7 @@
       android:name=".data.service.SupabaseSyncReceiver"
       android:exported="true">
       <intent-filter>
-        <action android:name="me.rerere.orangechat.SUPABASE_SYNC" />
+        <action android:name="${applicationId}.SUPABASE_SYNC" />
         <action android:name="android.intent.action.BOOT_COMPLETED" />
       </intent-filter>
     </receiver>
@@ -274,7 +274,7 @@
       android:name=".data.service.DailySummaryReceiver"
       android:exported="true">
       <intent-filter>
-        <action android:name="me.rerere.orangechat.DAILY_CRON" />
+        <action android:name="${applicationId}.DAILY_CRON" />
         <action android:name="android.intent.action.BOOT_COMPLETED" />
       </intent-filter>
     </receiver>
@@ -294,7 +294,7 @@
       android:name=".data.scheduledtask.ScheduledTaskReceiver"
       android:exported="false">
       <intent-filter>
-        <action android:name="me.rerere.orangechat.SCHEDULED_TASK_FIRE" />
+        <action android:name="${applicationId}.SCHEDULED_TASK_FIRE" />
         <action android:name="android.intent.action.BOOT_COMPLETED" />
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
         <action android:name="android.intent.action.QUICKBOOT_POWERON" />
@@ -399,7 +399,7 @@
       android:name=".service.KeepAliveRestartReceiver"
       android:exported="false">
       <intent-filter>
-        <action android:name="me.rerere.orangechat.RESTART_KEEP_ALIVE" />
+        <action android:name="${applicationId}.RESTART_KEEP_ALIVE" />
       </intent-filter>
     </receiver>
 

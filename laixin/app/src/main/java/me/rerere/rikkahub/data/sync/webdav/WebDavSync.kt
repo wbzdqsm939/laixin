@@ -152,6 +152,7 @@ class WebDavSync(
 
         // Create zip file and backup data
         ZipOutputStream(FileOutputStream(backupFile)).use { zipOut ->
+            zipOut.setComment(BackupNames.archiveComment(context.packageName))
             addVirtualFileToZip(
                 zipOut = zipOut,
                 name = "settings.json",

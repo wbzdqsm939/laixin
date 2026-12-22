@@ -232,8 +232,7 @@ fun ImportExportTab(
         val type = importType
         if (uri != null && !busy) {
             scope.launch {
-                val orange = type == "orange"
-                val local = type == "local" || orange
+                val local = type == "local" || type == "orange"
                 isRestoring = true
                 previewing = local
                 var temporary: File? = null
@@ -260,13 +259,15 @@ fun ImportExportTab(
                                 true
                             },
                         )
-                        if (orange && report.canRestoreNative) {
+                        val migrate = type == "orange" || report.requiresMigration(context.packageName)
+                        if (migrate && report.canRestoreNative) {
                             draft = vm.prepareOrange(context.applicationContext, file, report)
                         }
                         report
                     }
                     val file = checkNotNull(temporary)
                     if (local) {
+                        val orange = type == "orange" || draft != null
                         val items = if (orange) WebDavConfig.BackupItem.entries.toSet()
                         else vm.settings.value.webDavConfig.items.toSet()
                         pending = PendingBackup(file, checkNotNull(inspection), items, orange, draft)
@@ -284,7 +285,7 @@ fun ImportExportTab(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    if (orange && temporary != null) {
+                    if (type == "orange" && temporary != null) {
                         toaster.show(context.getString(R.string.backup_page_orange_db_error), type = ToastType.Error)
                     } else failed(local)
                 } finally {

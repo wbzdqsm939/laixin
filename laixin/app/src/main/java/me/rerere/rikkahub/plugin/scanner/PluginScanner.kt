@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Environment
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.data.security.SecurityAuditRepository
+import me.rerere.rikkahub.data.sync.BackupNames
 import me.rerere.rikkahub.plugin.model.PluginInfo
 import me.rerere.rikkahub.plugin.model.PluginManifest
 import java.io.File
@@ -26,7 +27,7 @@ class PluginScanner(
     private val auditRepo: SecurityAuditRepository? = null,
 ) {
     companion object {
-        const val PLUGINS_DIR = "Orangechat/plugins"
+        const val PLUGINS_DIR = BackupNames.PLUGIN_DIR
         const val MANIFEST_FILE = "manifest.json"
     }
 
@@ -37,7 +38,7 @@ class PluginScanner(
 
     /**
      * 获取插件根目录
-     * 使用内部存储根目录 /storage/emulated/0/Orangechat/plugins/
+     * 独立版仅管理 Inkwell 的插件，保留旧应用的目录。
      */
     val pluginsDir: File
         get() = File(Environment.getExternalStorageDirectory(), PLUGINS_DIR).apply { mkdirs() }

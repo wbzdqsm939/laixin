@@ -193,12 +193,12 @@
   <string name="backup_page_import_from_chatbox">从ChatBox导入</string>
   <string name="backup_page_import_from_cherry_studio">从Cherry Studio导入</string>
   <string name="backup_page_import_from_orange">从橘瓣导入</string>
-  <string name="backup_page_orange_desc">选择橘瓣导出的 ZIP，预览设置、聊天和附件</string>
-  <string name="backup_page_orange_format">橘瓣兼容格式，无法核实原应用</string>
+  <string name="backup_page_orange_desc">选择橘瓣或旧版来信（2.5.7 及更早版本）的 ZIP</string>
+  <string name="backup_page_orange_format">橘瓣或旧版来信兼容格式，来源未核实</string>
   <string name="backup_page_orange_warning">按备份实际内容导入，重启后生效。已有聊天库会被备份中的聊天库替换，不会合并。只导入随包提供的文件，缺失的附件无法补回。</string>
   <string name="backup_page_orange_settings_only">备份不含聊天库。导入后会替换设置，包括助手列表，已有聊天不会被删除。请先备份当前数据。</string>
   <string name="backup_page_orange_plugins">为避免改动橘瓣的插件目录，跳过插件程序。导入的插件配置默认停用，请检查后自行启用。</string>
-  <string name="backup_page_orange_protection">只导入自己信任的备份。保留本机授权确认设置，关闭导入的网页服务和自动工作流。</string>
+  <string name="backup_page_orange_protection">请只导入可信备份。仅覆盖当前独立版的数据，原应用保留。保留本机工具确认设置，默认关闭网页服务和自动工作流，MCP 需要重新授权。</string>
   <string name="backup_page_orange_confirm">确认覆盖并导入</string>
   <string name="backup_page_orange_ready">导入已准备好。请关闭并重新打开来信，启动时将应用备份。</string>
   <string name="backup_page_orange_done">橘瓣备份已导入</string>

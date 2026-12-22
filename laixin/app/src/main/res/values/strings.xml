@@ -197,12 +197,12 @@
   <string name="backup_page_import_from_chatbox">Import from ChatBox</string>
   <string name="backup_page_import_from_cherry_studio">Import from Cherry Studio</string>
   <string name="backup_page_import_from_orange">Import from 橘瓣</string>
-  <string name="backup_page_orange_desc">Choose a ZIP from 橘瓣 to preview settings, chats and files</string>
-  <string name="backup_page_orange_format">Compatible backup structure. Origin unverified.</string>
+  <string name="backup_page_orange_desc">Choose a ZIP from 橘瓣 or Inkwell 2.5.7 and earlier</string>
+  <string name="backup_page_orange_format">Legacy backup format. Origin unverified.</string>
   <string name="backup_page_orange_warning">Applies on restart. An included database replaces current chats without merging. Missing files cannot be recovered.</string>
   <string name="backup_page_orange_settings_only">No chat database. Settings, including assistants, will be replaced. Existing chats will remain. Back up first.</string>
   <string name="backup_page_orange_plugins">Plugin code is skipped to leave the original plugin directory untouched. Review imported configurations before enabling plugins.</string>
-  <string name="backup_page_orange_protection">Only import trusted backups. Local confirmation settings stay in effect. Imported web serving and workflows start disabled.</string>
+  <string name="backup_page_orange_protection">Use a trusted backup. Only this installation is changed. Keep local approval settings. Web serving and workflows start disabled. Authorize MCP again.</string>
   <string name="backup_page_orange_confirm">Confirm and replace</string>
   <string name="backup_page_orange_ready">Import prepared. Close and reopen Inkwell to apply the backup.</string>
   <string name="backup_page_orange_done">Backup from 橘瓣 imported</string>

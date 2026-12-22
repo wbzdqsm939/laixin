@@ -1,4 +1,5 @@
 import com.android.build.api.dsl.Packaging
+import com.android.build.api.variant.ResValue
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 import java.io.FileInputStream
@@ -16,11 +17,11 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "me.rerere.orangechat"
+        applicationId = "io.github.wbzdqsm939.inkwell"
         minSdk = 26
         targetSdk = 37
-        versionCode = 190
-        versionName = "2.5.7"
+        versionCode = 191
+        versionName = "2.5.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -130,6 +131,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
     sourceSets {
         getByName("androidTest").assets.srcDirs("$projectDir/schemas")
@@ -173,6 +175,14 @@ android {
             }
         }
     }
+}
+
+// shortcuts.xml 不经过清单合并，按变体生成快捷方式的目标包名，包含调试版后缀。
+androidComponents.onVariants { variant ->
+    variant.resValues.put(
+        variant.makeResValueKey("string", "shortcut_target_package"),
+        variant.applicationId.map { ResValue(it, null) },
+    )
 }
 
 composeCompiler {

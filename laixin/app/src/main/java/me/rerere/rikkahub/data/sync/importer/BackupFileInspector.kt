@@ -15,6 +15,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import me.rerere.rikkahub.data.sync.BackupNames
 
 /** 只读。沿用当前导出器的归档路径，结构相同不能证明来源或数据库版本兼容。 */
 object BackupFileInspector {
@@ -23,7 +24,9 @@ object BackupFileInspector {
     private const val WAL = "rikka_hub-wal"
     private const val SHM = "rikka_hub-shm"
     private const val PLUGIN_SETTINGS = "plugin_settings.json"
-    private const val PLUGINS = "Orangechat/plugins/"
+    private const val PLUGINS = "${BackupNames.PLUGIN_DIR}/"
+    private const val LEGACY_PLUGINS = "${BackupNames.LEGACY_PLUGIN_DIR}/"
+    private val folders = setOf("upload/", "skills/", "Inkwell/", PLUGINS, "Orangechat/", LEGACY_PLUGINS)
     private const val MAX_ENTRIES = 20_000
     private const val MAX_SETTINGS = 8L * 1024 * 1024
     const val MAX_BYTES = 8L * 1024 * 1024 * 1024
@@ -44,8 +47,12 @@ object BackupFileInspector {
         var skills = 0
         var plugins = 0
         var issue: BackupIssue? = null
+        val comment: String?
+        var legacyPlugins = false
+        var currentPlugins = false
         ZipFile(file).use { zip ->
             require(zip.size() <= MAX_ENTRIES)
+            comment = zip.comment
             val iterator = zip.entries()
             while (iterator.hasMoreElements()) {
                 checkActive()
@@ -59,7 +66,7 @@ object BackupFileInspector {
                     continue
                 }
                 if (entry.isDirectory) {
-                    if (entry.size != 0L || name !in setOf("upload/", "skills/", "Orangechat/", PLUGINS)) {
+                    if (entry.size != 0L || name !in folders) {
                         issue = issue ?: BackupIssue.UNSUPPORTED
                     }
                     continue
@@ -71,11 +78,19 @@ object BackupFileInspector {
                     name == DATABASE || name == WAL || name == SHM -> Unit
                     name.startsWith("upload/") && '/' !in name.removePrefix("upload/") -> uploads++
                     name.startsWith("skills/") && '/' in name.removePrefix("skills/") -> skills++
-                    name.startsWith(PLUGINS) -> plugins++
+                    name.startsWith(PLUGINS) -> {
+                        currentPlugins = true
+                        plugins++
+                    }
+                    name.startsWith(LEGACY_PLUGINS) -> {
+                        legacyPlugins = true
+                        plugins++
+                    }
                     else -> issue = issue ?: BackupIssue.UNSUPPORTED
                 }
             }
         }
+        if (currentPlugins && legacyPlugins) issue = issue ?: BackupIssue.UNSUPPORTED
         val database = DATABASE in entries
         if (SETTINGS !in entries) issue = issue ?: BackupIssue.SETTINGS
         if (!database && (WAL in entries || SHM in entries)) issue = issue ?: BackupIssue.DATABASE
@@ -96,6 +111,8 @@ object BackupFileInspector {
             skillCount = skills,
             pluginCount = plugins,
             issue = issue,
+            archiveComment = comment,
+            legacyPlugins = legacyPlugins,
         )
     }
 
@@ -191,6 +208,12 @@ data class BackupInspection(
     val skillCount: Int,
     val pluginCount: Int,
     val issue: BackupIssue?,
+    private val archiveComment: String? = null,
+    private val legacyPlugins: Boolean = false,
 ) {
+    // 没有独立包标记的历史 ZIP 也必须经过副本校验和路径转换，文件改名不影响判断。
+    fun requiresMigration(packageName: String): Boolean =
+        legacyPlugins || archiveComment != BackupNames.archiveComment(packageName)
+
     val canRestoreNative: Boolean get() = issue == null && hasSettings
 }

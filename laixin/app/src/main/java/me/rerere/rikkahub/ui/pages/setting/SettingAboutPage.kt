@@ -133,6 +133,11 @@ fun SettingAboutPage() {
                             text = stringResource(R.string.app_name),
                             style = MaterialTheme.typography.displaySmall,
                         )
+                        Text(
+                            text = context.packageName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
 

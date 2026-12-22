@@ -525,7 +525,7 @@ WebView 页面可以通过 `hookConfigs` 声明事件绑定：
 
 **Q3: 插件安装后提示 "完整性校验失败"？**
 
-不要手动修改 `Orangechat/plugins/` 目录下的插件文件。如需修改，重新打包 ZIP 导入。
+来信 2.5.8 起使用 `Inkwell/plugins/`，橘瓣和旧版来信使用 `Orangechat/plugins/`。请勿手动修改插件文件。更新插件时，重新打包 ZIP 并在目标应用中导入。
 
 **Q4: 如何调试插件？**
 

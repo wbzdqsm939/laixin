@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.CHAT_COMPLETED_NOTIFICATION_CHANNEL_ID
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.plugin.loader.PluginLoader
@@ -37,7 +38,7 @@ class DailySummaryService {
 
     companion object {
         const val TAG = "DailySummaryService"
-        const val ACTION_DAILY_CRON = "me.rerere.orangechat.DAILY_CRON"
+        const val ACTION_DAILY_CRON = "${BuildConfig.APPLICATION_ID}.DAILY_CRON"
         private const val REQUEST_CODE = 10003
 
         private const val PREFS_NAME = "daily_cron_prefs"

@@ -194,12 +194,12 @@
   <string name="backup_page_import_from_chatbox">從ChatBox導入</string>
   <string name="backup_page_import_from_cherry_studio">從Cherry Studio導入</string>
   <string name="backup_page_import_from_orange">從橘瓣匯入</string>
-  <string name="backup_page_orange_desc">選擇橘瓣匯出的 ZIP，預覽設定、聊天和附件</string>
-  <string name="backup_page_orange_format">橘瓣兼容格式，无法核实原应用</string>
+  <string name="backup_page_orange_desc">選擇橘瓣或舊版來信（2.5.7 及更早版本）的 ZIP</string>
+  <string name="backup_page_orange_format">橘瓣或舊版來信相容格式，來源未核實</string>
   <string name="backup_page_orange_warning">按備份实际内容匯入，重啟后生效。已有聊天库会被備份中的聊天库替换，不会合并。只匯入随包提供的檔案，缺失的附件无法补回。</string>
   <string name="backup_page_orange_settings_only">備份不含聊天库。匯入后会替换設定，包括助手列表，已有聊天不会被删除。请先備份当前数据。</string>
   <string name="backup_page_orange_plugins">为避免改动橘瓣的外掛目录，跳过外掛程序。匯入的外掛配置默认停用，请检查后自行启用。</string>
-  <string name="backup_page_orange_protection">只匯入自己信任的備份。保留本机授权確認設定，關閉匯入的网页服务和自动工作流。</string>
+  <string name="backup_page_orange_protection">請只匯入可信備份。只覆寫目前獨立版的資料，原應用程式保留。保留本機工具確認設定，預設關閉網頁服務和自動工作流程，MCP 需要重新授權。</string>
   <string name="backup_page_orange_confirm">確認覆盖并匯入</string>
   <string name="backup_page_orange_ready">匯入已准备好。请關閉并重新打开来信，啟動时将应用備份。</string>
   <string name="backup_page_orange_done">橘瓣備份已匯入</string>

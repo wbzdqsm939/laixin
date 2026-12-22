@@ -10,6 +10,7 @@ import java.time.ZoneId
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.json.*
+import me.rerere.rikkahub.BuildConfig
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
@@ -20,7 +21,7 @@ import me.rerere.rikkahub.utils.JsonInstant
 
 /** One persisted ticket is shared by AlarmManager and WorkManager. A receipt can only be consumed once. */
 internal object LetterSchedule {
-    const val ACTION = "me.rerere.orangechat.PROACTIVE_MESSAGE"
+    const val ACTION = "${BuildConfig.APPLICATION_ID}.PROACTIVE_MESSAGE"
     const val TICKET = "letter_ticket"
     private const val NEXT = "next_trigger_time"
     private const val KEY = "letter_visits"

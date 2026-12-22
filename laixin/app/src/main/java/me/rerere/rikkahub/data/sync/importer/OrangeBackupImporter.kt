@@ -130,7 +130,16 @@ internal class OrangeBackupImporter(
                     proactiveMessageSetting = source.proactiveMessageSetting.copy(enabled = false),
                     wechatBotSetting = source.wechatBotSetting.copy(enabled = false),
                     qqBotSetting = source.qqBotSetting.copy(enabled = false),
-                    mcpServers = source.mcpServers.map { it.clone(commonOptions = it.commonOptions.copy(enable = false)) },
+                    // 旧客户端的授权回调绑定原包名，不能在独立版沿用旧注册和授权状态。
+                    mcpServers = source.mcpServers.map { server ->
+                        val options = server.commonOptions
+                        server.clone(commonOptions = options.copy(
+                            enable = false,
+                            oauth = options.oauth?.let { me.rerere.rikkahub.data.ai.mcp.McpOAuthState(
+                                enabled = it.enabled, scope = it.scope,
+                            ) },
+                        ))
+                    },
                 )
                 val settingsPath = "files/datastore/settings.preferences_pb"
                 settings.stageSettings(safe, File(files, settingsPath))

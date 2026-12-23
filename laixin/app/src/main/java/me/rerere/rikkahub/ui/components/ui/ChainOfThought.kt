@@ -151,14 +151,11 @@ fun <T> ChainOfThought(
                         // 右侧：文字区域（8.dp 间距后开始，和步骤 label 对齐）
                         Text(
                             modifier = Modifier.padding(start = 8.dp),
-                            text = if (expanded) {
-                                stringResource(R.string.chain_of_thought_collapse)
-                            } else {
-                                stringResource(
-                                    R.string.chain_of_thought_show_more_steps,
-                                    steps.size - collapsedVisibleCount
-                                )
-                            },
+                            text = me.rerere.rikkahub.ui.components.message.thinkingToggleLabel(
+                                settings.displaySetting.englishThinkingLabels,
+                                expanded,
+                                steps.size - collapsedVisibleCount,
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )

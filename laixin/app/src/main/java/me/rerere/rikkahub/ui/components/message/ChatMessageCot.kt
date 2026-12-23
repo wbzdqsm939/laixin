@@ -32,7 +32,7 @@ sealed interface MessagePartBlock {
 
 /**
  * 将 parts 分组成 ThinkingBlock 和 ContentBlock
- * 连续的 Reasoning 和 Tool 会被分组到一个 ThinkingBlock 中
+ * 按片段类型分组。工具只与相邻工具共用时间线，不包裹前后的推理或改变审批次序。
  */
 fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
     val result = mutableListOf<MessagePartBlock>()
@@ -48,10 +48,12 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
     this.fastForEachIndexed { index, part ->
         when (part) {
             is UIMessagePart.Reasoning -> {
+                if (currentThinkingSteps.lastOrNull() is ThinkingStep.ToolStep) flushThinkingSteps()
                 currentThinkingSteps.add(ThinkingStep.ReasoningStep(part))
             }
 
             is UIMessagePart.Tool -> {
+                if (currentThinkingSteps.lastOrNull() is ThinkingStep.ReasoningStep) flushThinkingSteps()
                 currentThinkingSteps.add(ThinkingStep.ToolStep(part))
             }
 

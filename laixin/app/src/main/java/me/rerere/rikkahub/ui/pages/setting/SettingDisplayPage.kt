@@ -62,8 +62,8 @@ fun SettingDisplayPage() {
                 ) {
                     item(
                         onClick = { navController.navigate(Screen.SettingDisplayTheme) },
-                        headlineContent = { Text("主题外观") },
-                        supportingContent = { Text("动态色、预设主题、AMOLED 暗黑模式") },
+                        headlineContent = { Text("主题与美化") },
+                        supportingContent = { Text("界面风格、主题配色与深浅模式") },
                     )
                     item(
                         onClick = { navController.navigate(Screen.SettingDisplayColor) },
@@ -83,7 +83,7 @@ fun SettingDisplayPage() {
                     item(
                         onClick = { navController.navigate(Screen.SettingDisplayMessage) },
                         headlineContent = { Text("消息显示") },
-                        supportingContent = { Text("头像、气泡、字体大小、自定义字体") },
+                        supportingContent = { Text("头像、气泡、字体与思考栏语言") },
                     )
                     item(
                         onClick = { navController.navigate(Screen.SettingDisplayCodeInteraction) },

@@ -34,6 +34,18 @@ class SettingVM(
         }
     }
 
+    fun selectStyle(style: me.rerere.rikkahub.ui.theme.UiStyle) {
+        viewModelScope.launch { settingsStore.update { it.copy(uiStyleId = style.id) } }
+    }
+
+    fun selectPalette(id: String) {
+        viewModelScope.launch { settingsStore.update { it.copy(themeId = id, dynamicColor = false) } }
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.update { it.copy(dynamicColor = enabled) } }
+    }
+
     fun addCustomTheme(theme: me.rerere.rikkahub.ui.theme.CustomTheme) {
         viewModelScope.launch {
             settingsStore.update { settings ->

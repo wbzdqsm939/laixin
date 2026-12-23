@@ -71,7 +71,6 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.core.content.FileProvider
@@ -365,41 +364,31 @@ private fun MessagePartsBlock(
     groupedParts.fastForEach { block ->
         when (block) {
             is MessagePartBlock.ThinkingBlock -> {
-                if (block.steps.isNotEmpty()) {
-                    val isReasoningOnlyBlock = block.steps.fastAll { it is ThinkingStep.ReasoningStep }
+                // 推理片段独立显示；连续工具保留原来的时间线、确认和问题回调。
+                if (block.steps.firstOrNull() is ThinkingStep.ReasoningStep) {
+                    block.steps.filterIsInstance<ThinkingStep.ReasoningStep>().forEachIndexed { index, step ->
+                        key(step.reasoning.createdAt, index) {
+                            ReasoningBlock(step.reasoning, assistant, generating = loading)
+                        }
+                    }
+                } else {
                     ChainOfThought(
                         modifier = Modifier.animateContentSize(),
-                        steps = block.steps,
-                        collapsedAdaptiveWidth = isReasoningOnlyBlock,
+                        steps = block.steps.filterIsInstance<ThinkingStep.ToolStep>(),
                     ) { step ->
-                        when (step) {
-                            is ThinkingStep.ReasoningStep -> {
-                                key(step.reasoning.createdAt) {
-                                    ChatMessageReasoningStep(
-                                        reasoning = step.reasoning,
-                                        model = model,
-                                        assistant = assistant,
-                                        collapsedAdaptiveWidth = isReasoningOnlyBlock,
-                                    )
-                                }
-                            }
- 
-                            is ThinkingStep.ToolStep -> {
-                                key(step.tool.toolCallId.ifBlank { step.hashCode().toString() }) {
-                                    ChatMessageToolStep(
-                                        tool = step.tool,
-                                        loading = loading && !step.tool.isExecuted,
-                                        allParts = parts,
-                                        onToolApproval = onToolApproval,
-                                        onToolAnswer = onToolAnswer,
-                                    )
-                                }
-                            }
+                        key(step.tool.toolCallId.ifBlank { step.hashCode().toString() }) {
+                            ChatMessageToolStep(
+                                tool = step.tool,
+                                loading = loading && !step.tool.isExecuted,
+                                allParts = parts,
+                                onToolApproval = onToolApproval,
+                                onToolAnswer = onToolAnswer,
+                            )
                         }
                     }
                 }
             }
- 
+
             is MessagePartBlock.ContentBlock -> key(block.index) {
                 when (val part = block.part) {
                     is UIMessagePart.Text -> {

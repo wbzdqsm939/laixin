@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import androidx.activity.ComponentActivity
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
@@ -202,7 +203,7 @@ fun ChatDrawerContent(
             }
 
             Column(
-                modifier = Modifier.padding(8.dp),
+                modifier = Modifier.padding(LocalStyleTokens.current.drawerGutter),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
             if (settings.displaySetting.showUpdates && !isPlayStore) {

@@ -192,6 +192,16 @@ fun SettingDisplayMessagePage(vm: SettingVM = koinViewModel()) {
                         },
                     )
                     item(
+                        headlineContent = { Text("思考栏使用英文") },
+                        supportingContent = { Text("默认中文。仅改变标题和折叠提示，不翻译模型原文。") },
+                        trailingContent = {
+                            Switch(
+                                checked = displaySetting.englishThinkingLabels,
+                                onCheckedChange = { updateDisplaySetting(displaySetting.copy(englishThinkingLabels = it)) },
+                            )
+                        },
+                    )
+                    item(
                         headlineContent = { Text(stringResource(R.string.setting_display_page_auto_collapse_thinking_title)) },
                         supportingContent = { Text(stringResource(R.string.setting_display_page_auto_collapse_thinking_desc)) },
                         trailingContent = {

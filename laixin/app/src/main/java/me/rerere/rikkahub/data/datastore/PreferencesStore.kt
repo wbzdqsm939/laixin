@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.data.datastore
 
+import me.rerere.rikkahub.ui.theme.resolveAppearance
 import android.content.Context
 import android.util.Log
 import androidx.datastore.core.IOException
@@ -86,6 +87,7 @@ class SettingsStore(
         // UI设置
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val THEME_ID = stringPreferencesKey("theme_id")
+        val UI_STYLE_ID = stringPreferencesKey("ui_style_id")
         val CUSTOM_THEMES = stringPreferencesKey("custom_themes")
         val DISPLAY_SETTING = stringPreferencesKey("display_setting")
         val DEVELOPER_MODE = booleanPreferencesKey("developer_mode")
@@ -208,6 +210,7 @@ class SettingsStore(
                 throw exception
             }
         }.map { preferences ->
+            val appearance = resolveAppearance(preferences[UI_STYLE_ID], preferences[THEME_ID], preferences[DYNAMIC_COLOR])
             Settings(
                 disclaimerAccepted = preferences[DISCLAIMER_ACCEPTED] == true,
                 disclaimerAcceptedAt = preferences[DISCLAIMER_ACCEPTED_AT] ?: 0,
@@ -239,8 +242,9 @@ class SettingsStore(
                 } ?: emptyList(),
                 providers = JsonInstant.decodeFromString(preferences[PROVIDERS] ?: "[]"),
                 assistants = JsonInstant.decodeFromString(preferences[ASSISTANTS] ?: "[]"),
-                dynamicColor = preferences[DYNAMIC_COLOR] != false,
-                themeId = preferences[THEME_ID] ?: PresetThemes[0].id,
+                dynamicColor = appearance.dynamic,
+                themeId = appearance.palette,
+                uiStyleId = appearance.style.id,
                 customThemes = preferences[CUSTOM_THEMES]?.let {
                     JsonInstant.decodeFromString(it)
                 } ?: emptyList(),
@@ -456,6 +460,7 @@ class SettingsStore(
         store.edit { preferences ->
             preferences[DYNAMIC_COLOR] = settings.dynamicColor
             preferences[THEME_ID] = settings.themeId
+            preferences[UI_STYLE_ID] = settings.uiStyleId
             preferences[CUSTOM_THEMES] = JsonInstant.encodeToString(settings.customThemes)
             preferences[DEVELOPER_MODE] = settings.developerMode
             preferences[DISPLAY_SETTING] = JsonInstant.encodeToString(settings.displaySetting)
@@ -607,8 +612,9 @@ data class Settings(
     val init: Boolean = false,
     val disclaimerAccepted: Boolean = false,
     val disclaimerAcceptedAt: Int = 0,
-    val dynamicColor: Boolean = true,
+    val dynamicColor: Boolean = false,
     val themeId: String = PresetThemes[0].id,
+    val uiStyleId: String = me.rerere.rikkahub.ui.theme.UiStyle.MINIMAL.id,
     val customThemes: List<CustomTheme> = emptyList(),
     val developerMode: Boolean = false,
     val displaySetting: DisplaySetting = DisplaySetting(),
@@ -695,6 +701,7 @@ data class DisplaySetting(
     val showTokenUsage: Boolean = true,
     val showThinkingContent: Boolean = true,
     val autoCloseThinking: Boolean = true,
+    val englishThinkingLabels: Boolean = false,
     val showUpdates: Boolean = true,
     val showMessageJumper: Boolean = true,
     val messageJumperOnLeft: Boolean = false,

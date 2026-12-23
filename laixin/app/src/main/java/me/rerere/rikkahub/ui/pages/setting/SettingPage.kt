@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -24,23 +23,31 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.size
+import me.rerere.hugeicons.stroke.Search01
+import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.ArrowRight01
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
+import me.rerere.rikkahub.ui.theme.UiStyle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -48,57 +55,99 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.AiMagic
 import me.rerere.hugeicons.stroke.Alert01
-import me.rerere.hugeicons.stroke.CloudServer
 import me.rerere.hugeicons.stroke.Book01
-import me.rerere.hugeicons.stroke.Book03
 import me.rerere.hugeicons.stroke.Bookshelf01
 import me.rerere.hugeicons.stroke.Brain02
 import me.rerere.hugeicons.stroke.Clapping01
 import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.Database02
-import me.rerere.hugeicons.stroke.Developer
+import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.GlobalSearch
 import me.rerere.hugeicons.stroke.ImageUpload
 import me.rerere.hugeicons.stroke.InLove
 import me.rerere.hugeicons.stroke.LookTop
-import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.McpServer
 import me.rerere.hugeicons.stroke.Megaphone01
+import me.rerere.hugeicons.stroke.Message01
+import me.rerere.hugeicons.stroke.MessageMultiple01
 import me.rerere.hugeicons.stroke.Package
 import me.rerere.hugeicons.stroke.Pulse01
 import me.rerere.hugeicons.stroke.ServerStack01
 import me.rerere.hugeicons.stroke.Settings03
+import me.rerere.hugeicons.stroke.Share04
 import me.rerere.hugeicons.stroke.Shield02
 import me.rerere.hugeicons.stroke.SmartPhone01
-import me.rerere.hugeicons.stroke.Share04
 import me.rerere.hugeicons.stroke.Sun01
 import me.rerere.hugeicons.stroke.WavingHand01
-import me.rerere.hugeicons.stroke.MessageMultiple01
-import me.rerere.hugeicons.stroke.Message01
 import me.rerere.rikkahub.R
-import me.rerere.rikkahub.utils.LaixinProject
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.isNotConfigured
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
-import me.rerere.rikkahub.ui.components.ui.Select
 import me.rerere.rikkahub.ui.components.ui.icons.DiscordIcon
 import me.rerere.rikkahub.ui.components.ui.icons.TencentQQIcon
 import me.rerere.rikkahub.ui.context.LocalNavController
 import me.rerere.rikkahub.ui.context.Navigator
-import me.rerere.rikkahub.ui.hooks.rememberColorMode
-import me.rerere.rikkahub.ui.theme.ColorMode
 import me.rerere.rikkahub.ui.theme.CustomColors
+import me.rerere.rikkahub.utils.LaixinProject
 import me.rerere.rikkahub.utils.joinQQGroup
 import me.rerere.rikkahub.utils.openUrl
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 
+private data class SettingsLink(
+    val title: String,
+    val icon: ImageVector,
+    val target: Screen,
+    val keywords: String = "",
+)
+
+@Composable
+private fun settingsSections() = linkedMapOf(
+    "外观与聊天" to listOf(
+        SettingsLink("主题与美化", HugeIcons.Sun01, Screen.SettingDisplayTheme, "风格 配色 深浅色 暗黑 夜间 动态 经典 简约"),
+        SettingsLink("消息显示", HugeIcons.Message01, Screen.SettingDisplayMessage, "思考链 推理 语言 英文 字体 气泡 头像"),
+        SettingsLink(stringResource(R.string.setting_page_display_setting), HugeIcons.Settings03, Screen.SettingDisplay, "背景 插图 透明度 颜色 交互 通知 通用"),
+    ),
+    "助手与模型" to listOf(
+        SettingsLink(stringResource(R.string.setting_page_assistant), HugeIcons.LookTop, Screen.Assistant, "记忆 角色 智能体"),
+        SettingsLink(stringResource(R.string.setting_page_providers), HugeIcons.Brain02, Screen.SettingProvider, "API 密钥 端点 模型渠道"),
+        SettingsLink(stringResource(R.string.setting_page_default_model), HugeIcons.AiMagic, Screen.SettingModels, "提示词 翻译 压缩 生图"),
+        SettingsLink(stringResource(R.string.setting_page_search_service), HugeIcons.GlobalSearch, Screen.SettingSearch, "联网"),
+        SettingsLink(stringResource(R.string.setting_page_tts_service), HugeIcons.Megaphone01, Screen.SettingSpeech, "朗读 语音 TTS ASR"),
+    ),
+    "工作与创作" to listOf(
+        SettingsLink(stringResource(R.string.setting_page_workspace_title), HugeIcons.Folder01, Screen.WorkspaceEnvironment, "文件 工作区 终端 环境"),
+        SettingsLink(stringResource(R.string.artifact_library_title), HugeIcons.Bookshelf01, Screen.ArtifactLibrary, "作品 网页"),
+        SettingsLink("工作流", HugeIcons.AiMagic, Screen.Workflows, "触发 自动化"),
+        SettingsLink("定时任务", HugeIcons.Clock01, Screen.ScheduledTasks, "提醒 日程 自动化"),
+        SettingsLink("主动消息", HugeIcons.WavingHand01, Screen.SettingProactiveMessage, "自动化 间隔"),
+    ),
+    "工具与扩展" to listOf(
+        SettingsLink(stringResource(R.string.setting_page_extensions), HugeIcons.Package, Screen.Extensions, "快捷消息 技能 提示注入"),
+        SettingsLink("插件管理", HugeIcons.Folder01, Screen.SettingPlugins, "导入 ZIP"),
+        SettingsLink(stringResource(R.string.setting_page_mcp), HugeIcons.McpServer, Screen.SettingMcp, "MCP 服务器"),
+        SettingsLink("系统工具", HugeIcons.SmartPhone01, Screen.SettingSystemTools, "位置 日历 闹钟 通知"),
+    ),
+    "连接与服务" to listOf(
+        SettingsLink("微信机器人", HugeIcons.MessageMultiple01, Screen.SettingWeixinBot, "微信 Bot"),
+        SettingsLink("QQ 机器人", HugeIcons.Message01, Screen.SettingQqBot, "QQ Bot"),
+        SettingsLink(stringResource(R.string.setting_page_web_server), HugeIcons.ServerStack01, Screen.SettingWeb, "网页 Web 服务器"),
+        SettingsLink("健康数据", HugeIcons.Pulse01, Screen.Health, "Gadgetbridge 手环"),
+    ),
+    "数据与安全" to listOf(
+        SettingsLink(stringResource(R.string.setting_page_data_backup), HugeIcons.Database02, Screen.Backup, "备份 恢复 迁移 导入 导出 橘瓣 Kelivo Operit RikkaHub"),
+        SettingsLink(stringResource(R.string.setting_page_chat_storage), HugeIcons.ImageUpload, Screen.SettingFiles, "缓存 清理 文件"),
+        SettingsLink("安全设置", HugeIcons.Shield02, Screen.SettingSecurity, "权限 工具确认 自动批准 工作流拦截"),
+        SettingsLink("安全审计日志", HugeIcons.Alert01, Screen.SecurityAudit, "敏感操作 日志"),
+        SettingsLink(stringResource(R.string.setting_page_request_logs), HugeIcons.Bookshelf01, Screen.Log, "请求 日志 HTTP"),
+    ),
+)
+
 @Composable
 fun SettingPage(vm: SettingVM = koinViewModel()) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val navController = LocalNavController.current
     val settings by vm.settings.collectAsStateWithLifecycle()
     val filesManager: FilesManager = koinInject()
@@ -129,251 +178,102 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
         )
     }
 
+    val tokens = LocalStyleTokens.current
+    var query by rememberSaveable { mutableStateOf("") }
+    val term = query.trim()
+    val sections = settingsSections().mapValues { (group, links) ->
+        links.filter { "$group ${it.title} ${it.keywords}".contains(term, ignoreCase = true) }
+    }.filterValues { it.isNotEmpty() }
+    val showGuide = "来信指南 帮助 教程 新手 常见问题".contains(term, true)
+    val showVoice = "语音消息与语气识别 离线转写 SenseVoice".contains(term, true)
+    val showAbout = "关于与支持 分享 赞助 文档 QQ Discord".contains(term, true)
+
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
-                title = {
-                    Text(text = stringResource(R.string.settings))
-                },
-                navigationIcon = {
-                    BackButton()
-                },
-                scrollBehavior = scrollBehavior,
-                actions = {
-                },
-                colors = CustomColors.topBarColors
+            TopAppBar(
+                title = { Text(text = stringResource(R.string.settings)) },
+                navigationIcon = { BackButton() },
+                colors = CustomColors.topBarColors,
             )
         },
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = CustomColors.topBarColors.containerColor
+        containerColor = CustomColors.topBarColors.containerColor,
     ) { innerPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = innerPadding + PaddingValues(8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            contentPadding = innerPadding + PaddingValues(horizontal = tokens.pageGutter, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(tokens.sectionGap),
         ) {
-            if (settings.isNotConfigured()) {
-                item {
-                    ProviderConfigWarningCard(navController)
-                }
+            item("search") {
+                TextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    placeholder = { Text("搜索设置") },
+                    leadingIcon = { Icon(HugeIcons.Search01, null, Modifier.size(20.dp)) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                            Icon(HugeIcons.Cancel01, "清空搜索")
+                        }
+                    },
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surface,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                )
             }
-
-            item("voiceSettings") { me.rerere.rikkahub.voice.VoiceSettings() }
-            item("letterGuide") { LetterGuide() }
-            item("generalSettings") {
-                var colorMode by rememberColorMode()
-                val selectedColorModeText = when (colorMode) {
-                    ColorMode.SYSTEM -> stringResource(R.string.setting_page_color_mode_system)
-                    ColorMode.LIGHT -> stringResource(R.string.setting_page_color_mode_light)
-                    ColorMode.DARK -> stringResource(R.string.setting_page_color_mode_dark)
-                }
-                CardGroup(
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                    title = { Text(stringResource(R.string.setting_page_general_settings)) },
-                ) {
-                    item(
-                        leadingContent = { Icon(HugeIcons.Sun01, null) },
-                        trailingContent = {
-                            Select(
-                                options = ColorMode.entries,
-                                selectedOption = colorMode,
-                                onOptionSelected = {
-                                    colorMode = it
-                                    navController.navigate(Screen.Setting) {
-                                        popUpTo(Screen.Setting) {
-                                            inclusive = true
+            if (term.isEmpty() && settings.isNotConfigured()) {
+                item("providerWarning") { ProviderConfigWarningCard(navController) }
+            }
+            if (sections.isEmpty() && !showVoice && !showGuide && !showAbout) {
+                item("empty") { Text("没有找到相关设置，试试更短的关键词。", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            sections.forEach { (group, links) ->
+                item(key = group) {
+                    CardGroup(title = { Text(group) }) {
+                        links.forEach { link ->
+                            item(
+                                onClick = { navController.navigate(link.target) },
+                                leadingContent = { Icon(link.icon, null, Modifier.size(21.dp)) },
+                                headlineContent = { Text(link.title) },
+                                supportingContent = if (link.target == Screen.SettingFiles) {
+                                    {
+                                        val storage by produceState(-1 to 0L) { value = filesManager.countChatFiles() }
+                                        Text(if (storage.first < 0) stringResource(R.string.calculating) else stringResource(
+                                            R.string.setting_page_chat_storage_desc, storage.first, storage.second / 1048576.0,
+                                        ))
+                                    }
+                                } else null,
+                                trailingContent = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (link.target == Screen.SettingDisplayTheme) {
+                                            Text(UiStyle.fromId(settings.uiStyleId).label, style = MaterialTheme.typography.bodySmall)
                                         }
+                                        Icon(HugeIcons.ArrowRight01, null, Modifier.size(17.dp))
                                     }
                                 },
-                                optionToString = {
-                                    when (it) {
-                                        ColorMode.SYSTEM -> stringResource(R.string.setting_page_color_mode_system)
-                                        ColorMode.LIGHT -> stringResource(R.string.setting_page_color_mode_light)
-                                        ColorMode.DARK -> stringResource(R.string.setting_page_color_mode_dark)
-                                    }
-                                },
-                                modifier = Modifier.width(150.dp)
                             )
-                        },
-                        headlineContent = { Text(stringResource(R.string.setting_page_color_mode)) },
-                        supportingContent = { Text(selectedColorModeText) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingDisplay) },
-                        leadingContent = { Icon(HugeIcons.Settings03, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_display_setting_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_display_setting)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingPlugins) },
-                        leadingContent = { Icon(HugeIcons.Package, null) },
-                        supportingContent = { Text("管理本地插件，导入ZIP插件包") },
-                        headlineContent = { Text("插件管理") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.WorkspaceEnvironment) },
-                        leadingContent = { Icon(HugeIcons.Folder01, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_workspace_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_workspace_title)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.ArtifactLibrary) },
-                        leadingContent = { Icon(HugeIcons.Bookshelf01, null) },
-                        supportingContent = { Text(stringResource(R.string.artifact_library_desc)) },
-                        headlineContent = { Text(stringResource(R.string.artifact_library_title)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingSecurity) },
-                        leadingContent = { Icon(HugeIcons.Shield02, null) },
-                        supportingContent = { Text("工具调用确认、自动批准、工作流拦截等安全选项") },
-                        headlineContent = { Text("安全设置") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.Assistant) },
-                        leadingContent = { Icon(HugeIcons.LookTop, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_assistant_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_assistant)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.Extensions) },
-                        leadingContent = { Icon(HugeIcons.Package, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_extensions_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_extensions)) },
-                    )
+                        }
+                    }
+                }
+                if (group == "助手与模型" && showVoice) {
+                    item("voiceSettings") { me.rerere.rikkahub.voice.VoiceSettings() }
                 }
             }
-
-            item("modelServices") {
-                CardGroup(
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                    title = { Text(stringResource(R.string.setting_page_model_and_services)) },
-                ) {
-                    item(
-                        onClick = { navController.navigate(Screen.SettingModels) },
-                        leadingContent = { Icon(HugeIcons.AiMagic, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_default_model_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_default_model)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingProvider) },
-                        leadingContent = { Icon(HugeIcons.Brain02, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_providers_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_providers)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingSearch) },
-                        leadingContent = { Icon(HugeIcons.GlobalSearch, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_search_service_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_search_service)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingSpeech) },
-                        leadingContent = { Icon(HugeIcons.Megaphone01, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_tts_service_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_tts_service)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingMcp) },
-                        leadingContent = { Icon(HugeIcons.McpServer, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_mcp_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_mcp)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingWeb) },
-                        leadingContent = { Icon(HugeIcons.ServerStack01, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_web_server_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_web_server)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingSystemTools) },
-                        leadingContent = { Icon(HugeIcons.SmartPhone01, null) },
-                        supportingContent = { Text("位置、通知、日历、闹钟等系统工具") },
-                        headlineContent = { Text("系统工具") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingProactiveMessage) },
-                        leadingContent = { Icon(HugeIcons.WavingHand01, null) },
-                        supportingContent = { Text("AI 在设定间隔内主动发消息，有记忆有上下文") },
-                        headlineContent = { Text("主动消息") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingWeixinBot) },
-                        leadingContent = { Icon(HugeIcons.MessageMultiple01, null) },
-                        supportingContent = { Text("把微信号变成 AI 入口，扫码登录后用微信收发消息") },
-                        headlineContent = { Text("微信 Bot") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingQqBot) },
-                        leadingContent = { Icon(HugeIcons.Message01, null) },
-                        supportingContent = { Text("填 AppID/Secret，用 QQ 私聊跟 AI 对话") },
-                        headlineContent = { Text("QQ Bot") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.Workflows) },
-                        leadingContent = { Icon(HugeIcons.SmartPhone01, null) },
-                        supportingContent = { Text("Tasker 风格自动化：触发器 + 条件 -> 执行动作，由 AI 编写") },
-                        headlineContent = { Text("工作流") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.ScheduledTasks) },
-                        leadingContent = { Icon(HugeIcons.Clock01, null) },
-                        supportingContent = { Text("到点自动唤醒 AI 干活：晨间简报、每日复盘") },
-                        headlineContent = { Text("定时任务") },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.Health) },
-                        leadingContent = { Icon(HugeIcons.Pulse01, null) },
-                        supportingContent = { Text("Gadgetbridge 健康数据查看") },
-                        headlineContent = { Text("健康数据") },
-                    )
-                }
+            if ("助手与模型" !in sections && showVoice) {
+                item("voiceSettings") { me.rerere.rikkahub.voice.VoiceSettings() }
             }
-
-            item("dataSettings") {
-                val storageState by produceState(-1 to 0L) {
-                    value = filesManager.countChatFiles()
-                }
-                CardGroup(
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                    title = { Text(stringResource(R.string.setting_page_data_settings)) },
-                ) {
-                    item(
-                        onClick = { navController.navigate(Screen.Backup) },
-                        leadingContent = { Icon(HugeIcons.Database02, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_data_backup_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_data_backup)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SettingFiles) },
-                        leadingContent = { Icon(HugeIcons.ImageUpload, null) },
-                        supportingContent = {
-                            if (storageState.first == -1) {
-                                Text(stringResource(R.string.calculating))
-                            } else {
-                                Text(
-                                    stringResource(
-                                        R.string.setting_page_chat_storage_desc,
-                                        storageState.first,
-                                        storageState.second / 1024 / 1024.0
-                                    )
-                                )
-                            }
-                        },
-                        headlineContent = { Text(stringResource(R.string.setting_page_chat_storage)) },
-                    )
-                }
-            }
-
-            item("aboutSettings") {
+            if (showGuide) item("letterGuide") { LetterGuide() }
+            if (showAbout) item("aboutSettings") {
                 val context = LocalContext.current
                 val shareText = stringResource(R.string.setting_page_share_text) +
                     if (LaixinProject.PUBLIC) "\n\n${LaixinProject.HOME}" else ""
                 val share = stringResource(R.string.setting_page_share)
                 val noShareApp = stringResource(R.string.setting_page_no_share_app)
-                CardGroup(
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                    title = { Text(stringResource(R.string.setting_page_about)) },
-                ) {
+                CardGroup(title = { Text("关于与支持") }) {
                     item(
                         onClick = { navController.navigate(Screen.SettingAbout) },
                         leadingContent = { Icon(HugeIcons.Clapping01, null) },
@@ -383,26 +283,22 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                IconButton(
-                                    onClick = {
-                                        context.joinQQGroup("Qsm0whzbPsm1UyNpR683ulLyMZ2Pqrw0")
-                                    }
-                                ) {
+                                IconButton(onClick = {
+                                    context.joinQQGroup("Qsm0whzbPsm1UyNpR683ulLyMZ2Pqrw0")
+                                }) {
                                     Icon(
                                         imageVector = TencentQQIcon,
                                         contentDescription = "QQ",
-                                        tint = MaterialTheme.colorScheme.secondary
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                IconButton(
-                                    onClick = {
-                                        context.openUrl("https://discord.gg/9weBqxe5c4")
-                                    }
-                                ) {
+                                IconButton(onClick = {
+                                    context.openUrl("https://discord.gg/9weBqxe5c4")
+                                }) {
                                     Icon(
                                         imageVector = DiscordIcon,
                                         contentDescription = "Discord",
-                                        tint = MaterialTheme.colorScheme.secondary
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -417,18 +313,6 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                             headlineContent = { Text(stringResource(R.string.setting_page_documentation)) },
                         )
                     }
-                    item(
-                        onClick = { navController.navigate(Screen.Log) },
-                        leadingContent = { Icon(HugeIcons.Bookshelf01, null) },
-                        supportingContent = { Text(stringResource(R.string.setting_page_request_logs_desc)) },
-                        headlineContent = { Text(stringResource(R.string.setting_page_request_logs)) },
-                    )
-                    item(
-                        onClick = { navController.navigate(Screen.SecurityAudit) },
-                        leadingContent = { Icon(HugeIcons.Alert01, null) },
-                        supportingContent = { Text("查看插件安装、工作流拦截、敏感操作等安全事件记录") },
-                        headlineContent = { Text("安全审计日志") },
-                    )
                     item(
                         onClick = { navController.navigate(Screen.SettingDonate) },
                         leadingContent = { Icon(HugeIcons.InLove, null) },
@@ -459,7 +343,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
 @Composable
 private fun ProviderConfigWarningCard(navController: Navigator) {
     Card(
-        modifier = Modifier.padding(8.dp),
+        modifier = Modifier.padding(2.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.errorContainer
         )

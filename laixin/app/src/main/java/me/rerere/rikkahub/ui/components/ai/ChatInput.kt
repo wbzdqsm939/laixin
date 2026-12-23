@@ -6,6 +6,9 @@
 
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalConfiguration
 import android.net.Uri
 import android.util.Log
 import androidx.activity.compose.BackHandler
@@ -38,6 +41,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -162,7 +166,9 @@ fun ChatInput(
 ) {
     val toaster = LocalToaster.current
     val assistant = settings.getCurrentAssistant()
-    val hazeTintColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val tokens = LocalStyleTokens.current
+    val hazeTintColor = if (tokens.layeredInput) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface
+    val panelMaxHeight = (LocalConfiguration.current.screenHeightDp * 0.50f).dp
 
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
@@ -496,16 +502,17 @@ fun ChatInput(
     ) {
         Column(
             modifier = modifier
+                .then(if (expand == ExpandState.Files) Modifier.statusBarsPadding() else Modifier)
                 .imePadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = tokens.chatGutter),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Input area with optional background image
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.largeIncreased)
+                    .clip(LocalStyleTokens.current.composerShape)
                     .then(
                         if (settings.displaySetting.enableBlurEffect) Modifier.hazeEffect(
                             state = hazeState,
@@ -513,7 +520,7 @@ fun ChatInput(
                         )
                         else Modifier
                     ),
-                shape = MaterialTheme.shapes.largeIncreased,
+                shape = LocalStyleTokens.current.composerShape,
                 tonalElevation = 0.dp,
                 // When background image is set, make surface transparent so image is visible
                 color = if (inputBgBitmap != null) Color.Transparent
@@ -529,7 +536,7 @@ fun ChatInput(
                             contentDescription = null,
                             modifier = Modifier
                                 .matchParentSize()
-                                .clip(MaterialTheme.shapes.largeIncreased),
+                                .clip(LocalStyleTokens.current.composerShape),
                             contentScale = ContentScale.Crop,
                             alpha = 1f,
                         )
@@ -647,7 +654,7 @@ fun ChatInput(
                                 Box(
                                     contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(30.dp)
+                                        .size(40.dp)
                                         .clip(CircleShape)
                                         .combinedClickable(
                                             enabled = loading || !state.isEmpty(),
@@ -671,7 +678,7 @@ fun ChatInput(
                                         else -> MaterialTheme.colorScheme.onPrimary
                                     }
                                     Surface(
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = Modifier.size(34.dp),
                                         shape = CircleShape,
                                         color = containerColor,
                                         content = {})
@@ -713,7 +720,8 @@ fun ChatInput(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(20.dp))
+                            .heightIn(max = panelMaxHeight)
+                            .clip(tokens.panelShape)
                             .then(
                                 if (settings.displaySetting.enableBlurEffect) Modifier.hazeEffect(
                                     state = hazeState,
@@ -721,7 +729,7 @@ fun ChatInput(
                                 )
                                 else Modifier
                             ),
-                        shape = RoundedCornerShape(20.dp),
+                        shape = tokens.panelShape,
                         tonalElevation = 0.dp,
                         color = if (settings.displaySetting.enableBlurEffect) Color.Transparent else hazeTintColor,
                     ) {
@@ -847,6 +855,9 @@ private fun TextInputRow(
                 }
             }
         }
+        val fieldFill = if (LocalStyleTokens.current.layeredInput) {
+            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f)
+        } else Color.Transparent
         TextField(
             state = state.textContent,
             modifier = Modifier
@@ -855,7 +866,7 @@ private fun TextInputRow(
                 .onFocusChanged {
                     isFocused = it.isFocused
                 },
-            shape = MaterialTheme.shapes.largeIncreased,
+            shape = LocalStyleTokens.current.composerShape,
             placeholder = {
                 Text(stringResource(R.string.chat_input_placeholder))
             },
@@ -871,8 +882,8 @@ private fun TextInputRow(
             colors = TextFieldDefaults.colors().copy(
                 unfocusedIndicatorColor = Color.Transparent,
                 focusedIndicatorColor = Color.Transparent,
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f),
+                focusedContainerColor = fieldFill,
+                unfocusedContainerColor = fieldFill,
             ),
             trailingIcon = {
                 if (isFocused) {

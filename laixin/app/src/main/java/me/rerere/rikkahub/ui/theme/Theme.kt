@@ -10,9 +10,7 @@ import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -60,9 +58,12 @@ fun RikkahubTheme(
         ColorMode.DARK -> true
     }
     val amoledDarkMode by rememberAmoledDarkMode()
+    val uiStyle = UiStyle.fromId(settings.uiStyleId)
 
+    val useDynamic = settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val tokens = uiStyle.tokens
     val colorScheme = when {
-        settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+        useDynamic -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
@@ -90,6 +91,7 @@ fun RikkahubTheme(
         settings.displaySetting.primaryColor,
         settings.displaySetting.globalTextColor,
         settings.themeId,
+        useDynamic,
     ) {
         var scheme = colorSchemeConverted
         settings.displaySetting.primaryColor?.let { pc ->
@@ -109,7 +111,7 @@ fun RikkahubTheme(
                 onSurfaceVariant = textColor,
             )
         }
-        if (settings.themeId == "pearltide") {
+        if (!useDynamic && settings.themeId == "pearltide") {
             // 珍珠潮汐主题专属:统一让默认读取这几个 token 的容器变透明/半透明,
             // 这样 Scaffold、Card、TopAppBar、ModalDrawerSheet、ModalBottomSheet 等
             // 全部自动生效,不需要逐个页面单独改。
@@ -146,15 +148,16 @@ fun RikkahubTheme(
     }
 
     CompositionLocalProvider(
+        LocalStyleTokens provides tokens,
         LocalDarkMode provides darkTheme,
         LocalExtendColors provides extendColors,
         LocalOverscrollFactory provides null
     ) {
-        MaterialExpressiveTheme(
+        MaterialTheme(
             colorScheme = finalColorScheme,
-            typography = Typography,
+            typography = tokens.typography,
+            shapes = tokens.shapes,
             content = content,
-            motionScheme = MotionScheme.expressive()
         )
     }
 }

@@ -1,5 +1,6 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -69,15 +70,17 @@ internal fun LongChatPanel(c:Conversation,a:Assistant,update:(Assistant)->Unit,d
         when(tab){
             0 -> Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                 Text(if(busy) "正在整理本地记录…" else "聊过 ${days.size} 天 · ${ms.size} 条消息\n${history.size} 段摘要 · ${treasures.size} 条珍藏 · ${notes.values.count { it.isNotBlank() }} 类记忆")
-                for(i in listOf(3,2,1,4)) OutlinedButton({tab=i},Modifier.fillMaxWidth()){Text(names[i])}
+                for(pair in listOf(3,2,1,4).chunked(2)) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    for(i in pair) FilledTonalButton({tab=i},Modifier.weight(1f),shape=MaterialTheme.shapes.small,contentPadding=PaddingValues(6.dp)){Text(names[i])}
+                }
                 Option("此助手自动压缩",enabled){enabled=it}
                 Text("保留聊天原文。压缩会调用压缩模型。下列选项只在本会话开启自动压缩时生效。",style=MaterialTheme.typography.bodySmall)
                 if(enabled){
                     Option("按关键词召回旧对话",recall){recall=it}
                     Option("带上旧版收藏原文",pins){pins=it}
                     Option("超过 4 万字符提前压缩",budget){budget=it}
-                    Text("正文 Token 预算（估算，不含图片和工具）")
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {for(n in listOf(0,8000,16000,32000,64000)) FilterChip(tokens==n,{tokens=n},{Text(if(n==0) "按条数" else "${n/1000}K")})}
+                    Text("正文用量上限（估算，不含图片和工具）")
+                    FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {for(n in listOf(0,8000,16000,32000,64000)) FilterChip(tokens==n,{tokens=n},{Text(if(n==0) "按条数" else "${n/1000}K")})}
                     Text("已压缩的授权珍藏与旧版收藏合计最多取 3 条。关键词召回独立读取原对话。",style=MaterialTheme.typography.bodySmall)
                 }
             }
@@ -113,9 +116,17 @@ internal fun LongChatPanel(c:Conversation,a:Assistant,update:(Assistant)->Unit,d
                 }
             }
         }
-    },confirmButton={TextButton({if(tab==0){save();show=false}else{selected=emptySet();tab=if(tab==5)3 else 0}}){Text(if(tab==0)"保存" else "返回")}},dismissButton={if(tab==0)TextButton({show=false}){Text("取消")}})
+    },confirmButton={Button({if(tab==0){save();show=false}else{selected=emptySet();tab=if(tab==5)3 else 0}}){Text(if(tab==0)"保存" else "返回")}},dismissButton={if(tab==0)TextButton({show=false}){Text("取消")}})
 }
 
 @Composable private fun Option(title:String, selected:Boolean, set:(Boolean)->Unit) {
-    Row(Modifier.fillMaxWidth().clickable {set(!selected)},verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Text(title,Modifier.weight(1f));Checkbox(selected,set)}
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+            value = selected, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = set,
+        ),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f))
+        Switch(checked = selected, onCheckedChange = null)
+    }
 }

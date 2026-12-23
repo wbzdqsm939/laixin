@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.components.ui
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
@@ -38,10 +39,6 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachIndexed
 import me.rerere.rikkahub.ui.theme.CustomColors
-
-private val CardGroupCorner = 20.dp
-private val CardGroupItemSpacing = 2.dp
-private val CardGroupInnerCorner = 4.dp
 
 data class CardGroupItem(
     val onClick: (() -> Unit)?,
@@ -88,6 +85,7 @@ private fun CardGroupListItem(
     count: Int,
     index: Int,
 ) {
+    val tokens = LocalStyleTokens.current
     val isFirst = index == 0
     val isLast = index == count - 1
 
@@ -95,11 +93,11 @@ private fun CardGroupListItem(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val topCorner by animateDpAsState(
-        targetValue = if (isPressed || count == 1 || isFirst) CardGroupCorner else CardGroupInnerCorner,
+        targetValue = if (isPressed || count == 1 || isFirst) tokens.groupCorner else tokens.innerCorner,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
     )
     val bottomCorner by animateDpAsState(
-        targetValue = if (isPressed || count == 1 || isLast) CardGroupCorner else CardGroupInnerCorner,
+        targetValue = if (isPressed || count == 1 || isLast) tokens.groupCorner else tokens.innerCorner,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
     )
 
@@ -109,10 +107,10 @@ private fun CardGroupListItem(
             .fillMaxWidth()
             .clip(
                 RoundedCornerShape(
-                    topStart = topCorner,
-                    topEnd = topCorner,
-                    bottomStart = bottomCorner,
-                    bottomEnd = bottomCorner,
+                    topStart = topCorner.coerceAtLeast(0.dp),
+                    topEnd = topCorner.coerceAtLeast(0.dp),
+                    bottomStart = bottomCorner.coerceAtLeast(0.dp),
+                    bottomEnd = bottomCorner.coerceAtLeast(0.dp),
                 )
             )
             .then(
@@ -138,14 +136,17 @@ fun CardGroup(
     title: (@Composable () -> Unit)? = null,
     content: @Composable CardGroupScope.() -> Unit,
 ) {
+    val tokens = LocalStyleTokens.current
     val scope = CardGroupScope()
     scope.content()
 
     Column(modifier = modifier) {
         if (title != null) {
-            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) {
-                ProvideTextStyle(MaterialTheme.typography.titleSmallEmphasized) {
-                    Box(modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 8.dp)) {
+            val color = if (tokens.expressiveHeadings) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            val style = if (tokens.expressiveHeadings) MaterialTheme.typography.titleSmall else MaterialTheme.typography.labelLarge
+            CompositionLocalProvider(LocalContentColor provides color) {
+                ProvideTextStyle(style) {
+                    Box(modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 8.dp)) {
                         title()
                     }
                 }
@@ -154,8 +155,8 @@ fun CardGroup(
         val count = scope.items.size
         scope.items.fastForEachIndexed { index, item ->
             CardGroupListItem(item = item, count = count, index = index)
-            if (index != count - 1) {
-                Spacer(modifier = Modifier.height(CardGroupItemSpacing))
+            if (index != count - 1 && tokens.rowGap > 0.dp) {
+                Spacer(modifier = Modifier.height(tokens.rowGap))
             }
         }
     }

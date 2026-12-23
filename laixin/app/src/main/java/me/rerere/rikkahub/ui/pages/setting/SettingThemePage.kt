@@ -136,10 +136,10 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     PresetThemes.forEach { preset ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { vm.updateSettings(settings.copy(themeId = preset.id)) }) {
-                            Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(preset.standardLight.primary).then(if (settings.themeId == preset.id) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable { vm.selectPalette(preset.id) }) {
+                            Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(preset.standardLight.primary).then(if (!settings.dynamicColor && settings.themeId == preset.id) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)))
                             Spacer(Modifier.height(4.dp))
-                            Text(text = preset.id, style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            androidx.compose.material3.ProvideTextStyle(MaterialTheme.typography.labelSmall) { preset.name() }
                         }
                     }
                 }
@@ -160,7 +160,7 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
                             settings.customThemes.forEachIndexed { index, custom ->
                                 if (index > 0) { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
                                 val lightScheme = remember(custom.id, custom.primaryColorArgb, custom.secondaryColorArgb, custom.tertiaryColorArgb) { custom.generateColorScheme(dark = false) }
-                                Row(modifier = Modifier.fillMaxWidth().clickable { vm.updateSettings(settings.copy(themeId = custom.id)) }.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Row(modifier = Modifier.fillMaxWidth().clickable { vm.selectPalette(custom.id) }.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Box {
                                         Box(Modifier.offset(x = 0.dp).size(20.dp).clip(CircleShape).background(lightScheme.primary).border(1.dp, MaterialTheme.colorScheme.surface, CircleShape))
                                         Box(Modifier.offset(x = 13.dp).size(20.dp).clip(CircleShape).background(lightScheme.secondary).border(1.dp, MaterialTheme.colorScheme.surface, CircleShape))
@@ -168,7 +168,7 @@ fun SettingThemePage(vm: SettingVM = koinViewModel()) {
                                     }
                                     Spacer(Modifier.width(52.dp))
                                     Text(custom.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                                    if (settings.themeId == custom.id) {
+                                    if (!settings.dynamicColor && settings.themeId == custom.id) {
                                         Surface(shape = RoundedCornerShape(4.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)) {
                                             Text("当前", style = MaterialTheme.typography.labelSmall, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
                                         }

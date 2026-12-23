@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.components.nav
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -21,17 +23,14 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 @Composable
 fun BackButton(modifier: Modifier = Modifier) {
     val navController = LocalNavController.current
-    FilledTonalIconButton(
-        onClick = {
-            navController.popBackStack()
-        },
-        modifier = modifier,
-        shapes = IconButtonDefaults.shapes(),
-        colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = CustomColors.listItemColors.containerColor),
-    ) {
-        Icon(
-            imageVector = HugeIcons.ArrowLeft01,
-            contentDescription = stringResource(R.string.back)
-        )
+    val back: () -> Unit = { navController.popBackStack() }
+    val label = stringResource(R.string.back)
+    if (LocalStyleTokens.current.tonalNavigation) {
+        FilledTonalIconButton(
+            onClick = back, modifier = modifier,
+            colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = CustomColors.listItemColors.containerColor),
+        ) { Icon(HugeIcons.ArrowLeft01, label) }
+    } else {
+        IconButton(onClick = back, modifier = modifier) { Icon(HugeIcons.ArrowLeft01, label) }
     }
 }

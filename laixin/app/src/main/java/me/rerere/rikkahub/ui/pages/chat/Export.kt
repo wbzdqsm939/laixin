@@ -112,8 +112,6 @@ import me.rerere.rikkahub.utils.toLocalString
 import org.koin.compose.koinInject
 import java.io.FileOutputStream
 import java.time.LocalDateTime
-import kotlin.time.Duration.Companion.seconds
-import kotlin.time.DurationUnit
 
 @Composable
 fun ChatExportSheet(
@@ -671,9 +669,11 @@ private fun ChainOfThoughtScope.ExportedReasoningStep(
     reasoning: UIMessagePart.Reasoning,
     expanded: Boolean
 ) {
-    val duration = reasoning.finishedAt?.let { endTime ->
-        endTime - reasoning.createdAt
-    } ?: (kotlin.time.Clock.System.now() - reasoning.createdAt)
+    val label = me.rerere.rikkahub.ui.components.message.thinkingLabel(
+        english = LocalSettings.current.displaySetting.englishThinkingLabels,
+        elapsedMillis = reasoning.finishedAt?.let { (it - reasoning.createdAt).inWholeMilliseconds },
+        running = false,
+    )
 
     ControlledChainOfThoughtStep(
         expanded = expanded,
@@ -688,21 +688,10 @@ private fun ChainOfThoughtScope.ExportedReasoningStep(
         },
         label = {
             Text(
-                text = stringResource(R.string.deep_thinking),
+                text = label,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.secondary
             )
-        },
-        extra = if (duration > 0.seconds) {
-            {
-                Text(
-                    text = duration.toString(DurationUnit.SECONDS, 1),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.secondary
-                )
-            }
-        } else {
-            null
         },
         contentVisible = expanded,
         content = {

@@ -29,6 +29,7 @@ data class PresetTheme(
 
 val PresetThemes by lazy {
     listOf(
+        PresetTheme(NEUTRAL_PALETTE, { androidx.compose.material3.Text("简约灰") }, inkLightColorScheme(), inkDarkColorScheme()),
         SakuraThemePreset,
         OceanThemePreset,
         PearlTideThemePreset,
@@ -40,7 +41,7 @@ val PresetThemes by lazy {
 }
 
 fun findPresetTheme(id: String): PresetTheme {
-    return PresetThemes.find { it.id == id } ?: SakuraThemePreset
+    return PresetThemes.find { it.id == id } ?: PresetThemes.first()
 }
 fun findThemeById(id: String, customThemes: List<CustomTheme>): PresetTheme? {
     PresetThemes.find { it.id == id }?.let { return it }

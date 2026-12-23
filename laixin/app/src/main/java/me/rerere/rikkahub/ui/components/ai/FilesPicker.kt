@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -113,7 +114,8 @@ internal fun FilesPicker(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(LocalStyleTokens.current.pageGutter),
+        verticalArrangement = Arrangement.spacedBy(LocalStyleTokens.current.actionPanelGap)
     ) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
@@ -194,7 +196,7 @@ internal fun FilesPicker(
                     text = if (assistant.workModeEnabled) {
                         "可以生成 Word、PPT、Excel、PDF，可以读写文件。"
                     } else {
-                        "关闭中。开启后 AI 才能生成文档，会多消耗一些 token。"
+                        "开启后可生成文档，会增加用量。"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

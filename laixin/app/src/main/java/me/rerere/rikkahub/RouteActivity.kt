@@ -424,7 +424,7 @@ class RouteActivity : ComponentActivity() {
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background)
                         .let { base ->
-                            if (settings.themeId == "pearltide") {
+                            if (settings.themeId == "pearltide" && !(settings.dynamicColor && android.os.Build.VERSION.SDK_INT >= 31)) {
                                 base.paint(
                                     painter = painterResource(id = R.drawable.pearltide_chat_bg),
                                     contentScale = ContentScale.Crop

@@ -70,7 +70,9 @@ import coil3.request.crossfade
 import coil3.svg.SvgDecoder
 import com.dokar.sonner.Toaster
 import com.dokar.sonner.rememberToasterState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import me.rerere.highlight.Highlighter
 import me.rerere.highlight.LocalHighlighter
@@ -128,6 +130,8 @@ import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspacePage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceEnvironmentPage
 import me.rerere.rikkahub.ui.pages.extensions.workspace.WorkspaceTerminalPage
 import me.rerere.rikkahub.ui.pages.favorite.FavoritePage
+import me.rerere.rikkahub.ui.pages.firstletter.FirstLetterScreen
+import me.rerere.rikkahub.ui.pages.firstletter.FirstLetterStore
 import me.rerere.rikkahub.ui.pages.health.HealthPage
 import me.rerere.rikkahub.ui.pages.history.HistoryPage
 import me.rerere.rikkahub.ui.pages.imggen.ImageGenPage
@@ -338,21 +342,63 @@ class RouteActivity : ComponentActivity() {
         val scope = rememberCoroutineScope()
         val tts = rememberCustomTtsState()
 
-        // 首次启动：未同意免责声明时强制展示
+        // 等待真实设置，不能把启动时的临时默认值当作首次使用。
+        if (settings.init) return
+        val letterStore = remember { FirstLetterStore(this@RouteActivity) }
         if (!settings.disclaimerAccepted) {
+            var accepting by remember { mutableStateOf(false) }
             DisclaimerPage(
                 onAccept = {
-                    scope.launch {
-                        settingsStore.update {
-                            it.copy(
-                                disclaimerAccepted = true,
-                                disclaimerAcceptedAt = (System.currentTimeMillis() / 1000).toInt()
-                            )
+                    if (!accepting) {
+                        accepting = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) {
+                                    letterStore.beginIfNew(settings.disclaimerAcceptedAt)
+                                }
+                                settingsStore.update {
+                                    it.copy(
+                                        disclaimerAccepted = true,
+                                        disclaimerAcceptedAt = (System.currentTimeMillis() / 1000).toInt()
+                                    )
+                                }
+                            } finally {
+                                accepting = false
+                            }
                         }
                     }
                 },
                 onDecline = { finish() }
             )
+            return
+        }
+
+        // 旧用户直接进入原路由。不提前消费分享、通知或创建聊天导航栈。
+        var letterPending by remember { mutableStateOf<Boolean?>(null) }
+        if (letterPending != false) {
+            // 从另一个分享窗口返回时也识别已完成状态，不重新创建进行中的信封。
+            val lifecycleState by me.rerere.rikkahub.ui.hooks.rememberAppLifecycleState()
+            LaunchedEffect(letterStore, lifecycleState) {
+                if (letterPending == null || lifecycleState == androidx.lifecycle.Lifecycle.State.RESUMED) {
+                    val pending = withContext(Dispatchers.IO) { letterStore.shouldShow() }
+                    if (letterPending != false) letterPending = pending
+                }
+            }
+            if (letterPending == true) {
+                var saving by remember { mutableStateOf(false) }
+                FirstLetterScreen { selection ->
+                    if (!saving) {
+                        saving = true
+                        scope.launch {
+                            val saved = withContext(Dispatchers.IO) { letterStore.finish(selection) }
+                            if (!saved) {
+                                Toast.makeText(this@RouteActivity, "偏好未能保存，下次可能会再次收到这封信。", Toast.LENGTH_LONG).show()
+                            }
+                            letterPending = false
+                        }
+                    }
+                }
+            }
             return
         }
         val asr = rememberCustomAsrState()

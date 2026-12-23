@@ -255,6 +255,22 @@ class ConversationRepository(
         }
     }
 
+    /** Adds a complete import batch atomically, preserving existing conversation IDs. */
+    suspend fun importConversations(conversations: List<Conversation>): List<Conversation> = withContext(Dispatchers.IO) {
+        val inserted = mutableListOf<Conversation>()
+        database.withTransaction {
+            conversations.distinctBy { it.id }.forEach { conversation ->
+                if (!conversationDAO.existsById(conversation.id.toString())) {
+                    conversationDAO.insert(conversationToConversationEntity(conversation))
+                    saveMessageNodes(conversation.id.toString(), conversation.messageNodes)
+                    inserted += conversation
+                }
+            }
+        }
+        inserted.forEach { messageFtsManager.indexConversation(it) }
+        inserted
+    }
+
     /**
      * 更新对话。
      *

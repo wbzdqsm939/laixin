@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -42,6 +42,9 @@ import androidx.compose.ui.unit.dp
 import com.dokar.sonner.ToastType
 import java.io.File
 import java.io.FileInputStream
+import me.rerere.rikkahub.data.sync.importer.OtherAppBackupType
+import me.rerere.rikkahub.data.sync.importer.OtherAppChatImporter
+import me.rerere.rikkahub.data.sync.importer.OtherAppChatPayload
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +78,28 @@ private data class PendingBackup(
     val orange: Boolean,
     val draft: OrangeDraft?,
 )
+
+private data class OtherAppPreview(
+    val source: OtherAppBackupType,
+    val payload: OtherAppChatPayload,
+    val stagingDir: File,
+    val fileName: String,
+)
+
+private fun otherAppType(value: String): OtherAppBackupType? = when (value) {
+    "other:operit1" -> OtherAppBackupType.OPERIT1_ROOM
+    "other:operit2" -> OtherAppBackupType.OPERIT2_SNAPSHOT
+    "other:rikkahub" -> OtherAppBackupType.RIKKAHUB
+    "other:kelivo" -> OtherAppBackupType.KELIVO
+    else -> null
+}
+
+private fun otherAppLabel(type: OtherAppBackupType): Int = when (type) {
+    OtherAppBackupType.OPERIT1_ROOM -> R.string.backup_page_import_operit1
+    OtherAppBackupType.OPERIT2_SNAPSHOT -> R.string.backup_page_import_operit2
+    OtherAppBackupType.RIKKAHUB -> R.string.backup_page_import_rikkahub
+    OtherAppBackupType.KELIVO -> R.string.backup_page_import_kelivo
+}
 
 private fun Context.backupName(uri: Uri): String {
     val column = OpenableColumns.DISPLAY_NAME
@@ -130,13 +155,16 @@ fun ImportExportTab(
     // 文件选择器返回后保留用户选择的来源，不依赖文件名判断客户端。
     var importType by rememberSaveable { mutableStateOf("local") }
     var pending by remember { mutableStateOf<PendingBackup?>(null) }
+    var otherPreview by remember { mutableStateOf<OtherAppPreview?>(null) }
     var previewing by remember { mutableStateOf(false) }
-    val busy = isExporting || isRestoring || pending != null || vm.orangeReady
+    val busy = isExporting || isRestoring || pending != null || otherPreview != null || vm.orangeReady
 
     fun discardPreview() {
         pending?.draft?.discard()
         pending?.file?.delete()
         pending = null
+        otherPreview?.stagingDir?.deleteRecursively()
+        otherPreview = null
     }
 
     DisposableEffect(Unit) {
@@ -155,6 +183,36 @@ fun ImportExportTab(
             context.getString(R.string.backup_page_restore_failed, context.getString(R.string.backup_page_unknown_error))
         }
         toaster.show(message, type = ToastType.Error)
+    }
+
+    fun confirmOtherAppImport() {
+        val selected = otherPreview ?: return
+        if (isRestoring || isExporting) return
+        otherPreview = null
+        isRestoring = true
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                val result = vm.importOtherAppChats(selected.payload)
+                val name = context.getString(otherAppLabel(selected.source))
+                toaster.show(
+                    context.getString(
+                        R.string.backup_page_other_app_import_done,
+                        name,
+                        result.conversations.size,
+                        result.messageCount,
+                        result.skippedExistingConversations,
+                    ),
+                    type = ToastType.Success,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                failed(false)
+            } finally {
+                selected.stagingDir.deleteRecursively()
+                isRestoring = false
+            }
+        }
     }
 
     fun confirmRestore() {
@@ -233,11 +291,34 @@ fun ImportExportTab(
         if (uri != null && !busy) {
             scope.launch {
                 val local = type == "local" || type == "orange"
+                val otherType = otherAppType(type)
                 isRestoring = true
-                previewing = local
+                previewing = local || otherType != null
                 var temporary: File? = null
+                var otherStaging: File? = null
                 var draft: OrangeDraft? = null
                 try {
+                    if (otherType != null) {
+                        val stage = withContext(Dispatchers.IO) {
+                            val directory = File.createTempFile("other_app_import_", "", context.cacheDir).apply {
+                                check(delete() && mkdir())
+                            }
+                            otherStaging = directory
+                            val payload = context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
+                                FileInputStream(descriptor.fileDescriptor).use { input ->
+                                    input.channel.use { channel ->
+                                        OtherAppChatImporter.read(channel, channel.size(), otherType, vm.settings.value.assistantId, directory)
+                                    }
+                                }
+                            } ?: error("无法读取所选备份")
+                            directory to payload
+                        }
+                        otherPreview = OtherAppPreview(otherType, stage.second, stage.first, context.backupName(uri))
+                        otherStaging = null // preview owns the temporary extracted chat data
+                        previewing = false
+                        isRestoring = false
+                        return@launch
+                    }
                     val inspection = withContext(Dispatchers.IO) {
                         val suffix = if (type == "chatbox") ".json" else ".zip"
                         val file = File.createTempFile("backup_import_", suffix, context.cacheDir)
@@ -287,10 +368,11 @@ fun ImportExportTab(
                 } catch (_: Exception) {
                     if (type == "orange" && temporary != null) {
                         toaster.show(context.getString(R.string.backup_page_orange_db_error), type = ToastType.Error)
-                    } else failed(local)
+                    } else failed(local || otherType != null)
                 } finally {
                     draft?.discard()
                     temporary?.delete()
+                    otherStaging?.deleteRecursively()
                     previewing = false
                     isRestoring = false
                 }
@@ -434,8 +516,70 @@ fun ImportExportTab(
                         }
                     },
                 )
+
+                listOf(
+                    "other:operit1" to R.string.backup_page_import_operit1,
+                    "other:operit2" to R.string.backup_page_import_operit2,
+                    "other:rikkahub" to R.string.backup_page_import_rikkahub,
+                    "other:kelivo" to R.string.backup_page_import_kelivo,
+                ).forEach { (source, title) ->
+                    item(
+                        onClick = if (!busy) {
+                            {
+                                importType = source
+                                openDocumentLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+                            }
+                        } else null,
+                        headlineContent = { Text(stringResource(title)) },
+                        supportingContent = {
+                            Text(stringResource(
+                                if (previewing && importType == source) R.string.backup_page_inspecting
+                                else R.string.backup_page_other_app_import_desc
+                            ))
+                        },
+                        leadingContent = {
+                            if (isRestoring && importType == source) {
+                                CircularWavyProgressIndicator(modifier = Modifier.size(24.dp))
+                            } else {
+                                Icon(HugeIcons.FileImport, null)
+                            }
+                        },
+                    )
+                }
             }
         }
+    }
+
+    otherPreview?.let { selected ->
+        val payload = selected.payload
+        AlertDialog(
+            onDismissRequest = { discardPreview() },
+            title = { Text(stringResource(otherAppLabel(selected.source))) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(stringResource(R.string.backup_page_other_app_preview_summary, selected.fileName))
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(stringResource(R.string.backup_page_other_app_preview_counts, payload.conversations.size, payload.nodeCount, payload.messageCount))
+                    if (payload.alternativeCount > 0) {
+                        Text(stringResource(R.string.backup_page_other_app_preview_alternatives, payload.alternativeCount))
+                    }
+                    if (payload.skippedMessages > 0) {
+                        Text(stringResource(R.string.backup_page_other_app_preview_skipped, payload.skippedMessages))
+                    }
+                    Text(stringResource(R.string.backup_page_other_app_preview_warning))
+                }
+            },
+            confirmButton = {
+                Button(onClick = { confirmOtherAppImport() }) {
+                    Text(stringResource(R.string.backup_page_other_app_import_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { discardPreview() }) {
+                    Text(stringResource(R.string.backup_page_inspect_cancel))
+                }
+            },
+        )
     }
 
     pending?.let { selected ->

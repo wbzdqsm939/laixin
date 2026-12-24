@@ -20,8 +20,8 @@ android {
         applicationId = "io.github.wbzdqsm939.inkwell"
         minSdk = 26
         targetSdk = 37
-        versionCode = 196
-        versionName = "2.5.13"
+        versionCode = 197
+        versionName = "2.5.14"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

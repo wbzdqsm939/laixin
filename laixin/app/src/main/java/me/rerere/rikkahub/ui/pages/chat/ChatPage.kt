@@ -336,6 +336,7 @@ private fun ChatPageContent(
                 ChatInput(
                     state = inputState,
                     onVoiceCall = voiceCall,
+                    hasBlurSource = !home,
                     loading = loadingJob != null,
                     settings = setting,
                     conversation = conversation,

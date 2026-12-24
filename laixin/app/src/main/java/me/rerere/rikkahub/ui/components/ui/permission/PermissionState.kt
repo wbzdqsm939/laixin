@@ -24,7 +24,7 @@ import androidx.core.content.ContextCompat
 class PermissionState internal constructor(
     private val permissions: Set<PermissionInfo>,
     private val context: Context,
-    private val activity: ComponentActivity
+    private val activity: ComponentActivity?
 ) {
     // 权限状态映射
     private val _permissionStates = mutableStateMapOf<String, PermissionStatus>()
@@ -43,6 +43,16 @@ class PermissionState internal constructor(
 
     // 单个权限请求启动器
     private var singlePermissionLauncher: ActivityResultLauncher<String>? = null
+
+    private var requestedPermission: String? = null
+
+    private fun launchSingle(permission: String) {
+        val launcher = singlePermissionLauncher ?: return
+        requestedPermission = permission
+        launcher.launch(permission)
+    }
+
+    internal fun takeRequestedPermission(): String? = requestedPermission.also { requestedPermission = null }
 
     init {
         // 初始化权限状态
@@ -79,7 +89,7 @@ class PermissionState internal constructor(
             ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED -> {
                 PermissionStatus.Granted
             }
-            activity.shouldShowRequestPermissionRationale(permission) -> {
+            activity?.shouldShowRequestPermissionRationale(permission) == true -> {
                 PermissionStatus.Denied
             }
             // 如果之前被拒绝过（包括永久拒绝），现在又不显示rationale且未授权，说明是永久拒绝
@@ -116,7 +126,7 @@ class PermissionState internal constructor(
     private val permissionsNeedRationale: List<PermissionInfo>
         get() = permissions.filter {
             val status = permissionStates[it.permission]
-            status == PermissionStatus.Denied && activity.shouldShowRequestPermissionRationale(it.permission) ||
+            status == PermissionStatus.Denied && activity?.shouldShowRequestPermissionRationale(it.permission) == true ||
             status == PermissionStatus.DeniedPermanently
         }
 
@@ -155,13 +165,13 @@ class PermissionState internal constructor(
 
         when (status) {
             PermissionStatus.Denied -> {
-                if (activity.shouldShowRequestPermissionRationale(permission)) {
+                if (activity?.shouldShowRequestPermissionRationale(permission) == true) {
                     // 显示权限说明对话框
                     currentRationalePermissions = listOf(permissionInfo)
                     showRationaleDialog = true
                 } else {
                     // 直接请求权限
-                    singlePermissionLauncher?.launch(permission)
+                    launchSingle(permission)
                 }
             }
             PermissionStatus.DeniedPermanently -> {
@@ -171,7 +181,7 @@ class PermissionState internal constructor(
             }
             else -> {
                 // NotRequested 状态，直接请求权限
-                singlePermissionLauncher?.launch(permission)
+                launchSingle(permission)
             }
         }
     }
@@ -212,7 +222,7 @@ class PermissionState internal constructor(
     private fun launchPermissionRequest(permissionInfos: List<PermissionInfo>) {
         val permissionsToRequest = permissionInfos.map { it.permission }.toTypedArray()
         if (permissionsToRequest.size == 1) {
-            singlePermissionLauncher?.launch(permissionsToRequest[0])
+            launchSingle(permissionsToRequest[0])
         } else {
             permissionLauncher?.launch(permissionsToRequest)
         }
@@ -225,7 +235,7 @@ class PermissionState internal constructor(
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", context.packageName, null)
         }
-        activity.startActivity(intent)
+        activity?.startActivity(intent)
     }
 
     /**
@@ -243,7 +253,7 @@ class PermissionState internal constructor(
                     PermissionStatus.Granted
                 }
                 // 系统显示未授权，但可以显示说明对话框
-                activity.shouldShowRequestPermissionRationale(permissionInfo.permission) -> {
+                activity?.shouldShowRequestPermissionRationale(permissionInfo.permission) == true -> {
                     PermissionStatus.Denied
                 }
                 // 系统显示未授权，且不能显示说明对话框
@@ -270,7 +280,7 @@ class PermissionState internal constructor(
             _permissionStates[permission] = if (granted) {
                 PermissionStatus.Granted
             } else {
-                if (activity.shouldShowRequestPermissionRationale(permission)) {
+                if (activity?.shouldShowRequestPermissionRationale(permission) == true) {
                     PermissionStatus.Denied
                 } else {
                     PermissionStatus.DeniedPermanently

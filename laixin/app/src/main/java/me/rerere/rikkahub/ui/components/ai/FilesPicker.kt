@@ -73,9 +73,6 @@ import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.ui.components.ui.ExtensionSelector
-import me.rerere.rikkahub.ui.components.ui.permission.PermissionCamera
-import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
-import me.rerere.rikkahub.ui.components.ui.permission.rememberPermissionState
 import me.rerere.rikkahub.ui.context.LocalCurrentChatModel
 import me.rerere.rikkahub.ui.context.LocalMcpServers
 import androidx.compose.foundation.verticalScroll
@@ -148,7 +145,7 @@ internal fun FilesPicker(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            TakePicButton(onLaunchCamera = onTakePic)
+            if (!tide || tideVoice != null) TakePicButton(onLaunchCamera = onTakePic)
 
             ImagePickButton(onClick = onPickImage)
 
@@ -498,24 +495,13 @@ private fun ImagePickButton(onClick: () -> Unit = {}) {
 }
 
 @Composable
-fun TakePicButton(onLaunchCamera: () -> Unit = {}) {
-    val cameraPermission = rememberPermissionState(PermissionCamera)
-
-    PermissionManager(
-        permissionState = cameraPermission
-    ) {
-        BigIconTextButton(icon = {
-            Icon(HugeIcons.Camera01, null)
-        }, text = {
-            Text(stringResource(R.string.take_picture))
-        }) {
-            if (cameraPermission.allRequiredPermissionsGranted) {
-                onLaunchCamera()
-            } else {
-                cameraPermission.requestPermissions()
-            }
-        }
-    }
+private fun TakePicButton(onLaunchCamera: () -> Unit) {
+    // 弹层只上报点击，不能在短生命周期的按钮上注册权限或拍照结果。
+    BigIconTextButton(
+        icon = { Icon(HugeIcons.Camera01, null) },
+        text = { Text(stringResource(R.string.take_picture)) },
+        onClick = onLaunchCamera,
+    )
 }
 
 @Composable

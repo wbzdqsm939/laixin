@@ -58,7 +58,7 @@ fun WebViewPage(url: String, content: String) {
             })
     } else {
         rememberWebViewState(
-            data = content.base64Decode(),
+            data = remember(content) { content.base64Decode() },
             baseUrl = "https://rikkahub.local",
             mimeType = "text/html",
             settings = {

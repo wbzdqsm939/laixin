@@ -8,7 +8,7 @@ package me.rerere.rikkahub.ui.theme
 
 import me.rerere.rikkahub.ui.tide.*
 
-import android.app.Activity
+import androidx.activity.compose.LocalActivity
 import android.os.Build
 import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -141,9 +141,9 @@ fun RikkahubTheme(
 
     // 更新状态栏图标颜色
     val view = LocalView.current
-    if (!view.isInEditMode) {
+    val window = LocalActivity.current?.window
+    if (!view.isInEditMode && window != null) {
         SideEffect {
-            val window = (view.context as Activity).window
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = !darkTheme
                 isAppearanceLightNavigationBars = !darkTheme

@@ -34,9 +34,8 @@ internal fun HtmlCardBlock(html: String, origin: WorkOrigin = LocalWorkOrigin.cu
                     style = MaterialTheme.typography.labelMedium)
             }
             if (expanded) {
-                Box(Modifier.height(320.dp).fillMaxWidth()) {
-                    if (!fullscreen) WorkPreview(html, Modifier.fillMaxSize())
-                }
+                // 保留同一个布局节点和占位高度。切换全屏只暂停内嵌宿主，不移除已测量的子节点。
+                WorkPreview(html, Modifier.fillMaxWidth().height(320.dp), active = !fullscreen)
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { saving = true }) { Text(stringResource(R.string.artifact_save)) }
                     FilledTonalButton(onClick = { fullscreen = true }) { Text("全屏与源码") }

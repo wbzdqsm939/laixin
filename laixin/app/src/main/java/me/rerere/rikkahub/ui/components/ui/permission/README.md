@@ -206,7 +206,7 @@ enum class PermissionStatus {
 
 ## 注意事项
 
-1. **Activity 要求**: `rememberPermissionState` 必须在 `ComponentActivity` 中使用
+1. **Activity 要求**: `rememberPermissionState` 用 `LocalActivity` 查找实际宿主 `ComponentActivity`。弹窗或底部面板中的 `LocalContext` 可能是主题包装器。权限状态与 `PermissionManager` 放在长期存在的页面上，临时面板只接收点击回调。
 2. **权限声明**: 确保在 `AndroidManifest.xml` 中声明了所需权限
 3. **生命周期感知**: 权限状态会在应用从后台回到前台时自动刷新
 4. **对话框**: 权限说明对话框会在需要时自动显示

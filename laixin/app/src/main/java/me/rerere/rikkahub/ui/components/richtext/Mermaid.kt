@@ -26,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -75,16 +76,16 @@ fun Mermaid(
     val activity = LocalActivity.current
     val toaster = LocalToaster.current
 
-    var contentHeight by remember { mutableIntStateOf(mermaidHeightCache.getIfPresent(code) ?: 150) }
+    var contentHeight by remember(code, density) { mutableIntStateOf(mermaidHeightCache.getIfPresent(code) ?: 150) }
     val height = with(density) {
         contentHeight.toDp()
     }
-    val jsInterface = remember {
+    val jsInterface = remember(code, density, activity, context) {
         MermaidInterface(
             onHeightChanged = { height ->
                 // 需要乘以density
                 // https://stackoverflow.com/questions/43394498/how-to-get-the-full-height-of-in-android-webview
-                contentHeight = (height * density.density).toInt()
+                contentHeight = (height * density.density).toInt().coerceIn(1, 32000)
                 mermaidHeightCache.put(code, contentHeight)
             },
             onExportImage = { base64Image ->
@@ -117,6 +118,11 @@ fun Mermaid(
                 }
             }
         )
+    }
+
+    DisposableEffect(jsInterface) {
+        jsInterface.enabled = true
+        onDispose { jsInterface.enabled = false }
     }
 
     val html = remember(code, colorScheme) {
@@ -250,14 +256,18 @@ private class MermaidInterface(
     private val onHeightChanged: (Int) -> Unit,
     private val onExportImage: (String) -> Unit
 ) {
+    // JavascriptInterface 在工作线程被调用。切回主线程后再次确认图表仍在当前组合中。
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    var enabled = false
+
     @JavascriptInterface
     fun updateHeight(height: Int) {
-        onHeightChanged(height)
+        main.post { if (enabled) onHeightChanged(height) }
     }
 
     @JavascriptInterface
     fun exportImage(base64Image: String) {
-        onExportImage(base64Image)
+        main.post { if (enabled) onExportImage(base64Image) }
     }
 }
 

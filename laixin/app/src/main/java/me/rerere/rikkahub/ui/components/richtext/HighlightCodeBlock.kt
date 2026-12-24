@@ -230,6 +230,7 @@ fun HighlightCodeBlock(
                 canInlinePreview && previewMode -> {
                     CodeBlockPreview(
                         code = code,
+                        active = !studio,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(200.dp),
@@ -569,9 +570,10 @@ private fun HighlightCodeActions(
 @Composable
 private fun CodeBlockPreview(
     code: String,
+    active: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    me.rerere.rikkahub.ui.pages.artifact.WorkPreview(code, modifier.clip(RoundedCornerShape(4.dp)))
+    me.rerere.rikkahub.ui.pages.artifact.WorkPreview(code, modifier.clip(RoundedCornerShape(4.dp)), active = active)
 }
 
 // 从语言标签解析用于语法高亮的语言标识

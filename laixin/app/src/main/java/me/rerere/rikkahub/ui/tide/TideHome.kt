@@ -34,7 +34,6 @@ import me.rerere.rikkahub.ui.theme.ColorMode
 import me.rerere.rikkahub.ui.theme.LocalDarkMode
 import me.rerere.rikkahub.utils.navigateToChatPage
 import java.time.*
-import java.time.format.DateTimeFormatter
 import kotlin.math.*
 
 private data class Glint(val x: Float, val y: Float, val w: Float, val phase: Float)
@@ -221,9 +220,9 @@ internal fun TideHome(visible: Boolean, padding: PaddingValues, settings: Settin
                             }
                             if (!metrics.short) Spacer(Modifier.height(4.dp))
                             chats.forEachIndexed { i, entry ->
-                                if (i > 0) HorizontalDivider(Modifier.padding(start = 56.dp), thickness = .7.dp)
+                                if (i > 0) HorizontalDivider(thickness = .7.dp)
                                 TideHistoryRow(entry.chat, entry.text, Modifier.heightIn(min = metrics.recentHeight.dp)
-                                    .clickable(enabled = pending == null && visible) { pending = entry.chat.id }, small = metrics.short)
+                                    .clickable(enabled = pending == null && visible) { pending = entry.chat.id })
                             }
                             if (chats.isEmpty()) Text("还没有对话，写下第一句话吧。", Modifier.padding(vertical = 17.dp),
                                 style = lettering(14f), color = colors.onSurfaceVariant)
@@ -238,35 +237,26 @@ internal fun TideHome(visible: Boolean, padding: PaddingValues, settings: Settin
     }
 }
 
+/** 首页、抽屉与搜索共用文字行。移除装饰缩略图后，标题、摘要和分隔线共用左边距。 */
 @Composable
-internal fun TideHistoryRow(chat: Conversation, preview: String, modifier: Modifier = Modifier,
-                            drawer: Boolean = false, selected: Boolean = false, loading: Boolean = false,
-                            small: Boolean = false) {
+internal fun TideHistoryRow(
+    chat: Conversation, preview: String, modifier: Modifier = Modifier,
+    drawer: Boolean = false, selected: Boolean = false, loading: Boolean = false,
+) {
     val colors = MaterialTheme.colorScheme
-    val title = chat.title.ifBlank { "新聊天" }
-    val pic: Int = remember(title, chat.id) {
-        when {
-            title.contains("平安夜") || title.contains("圣诞") -> R.drawable.tide_snow
-            title.contains('书') || title.contains("阅读") -> R.drawable.tide_books
-            title.contains('海') -> R.drawable.tide_surf
-            else -> listOf(R.drawable.tide_surf, R.drawable.tide_snow, R.drawable.tide_books)[chat.id.hashCode().mod(3)]
-        }
-    }
-    val stamp = chat.updateAt.atZone(ZoneId.systemDefault())
-    val pattern = if (drawer || stamp.toLocalDate() == LocalDate.now()) "HH:mm" else "M/d"
-    Row(modifier.fillMaxWidth().heightIn(min = if (drawer) 64.dp else 60.dp).padding(horizontal = if (drawer) 3.dp else 0.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (drawer) 11.dp else 13.dp)) {
-        Image(painterResource(pic), null, Modifier.size(when { drawer -> 37.dp; small -> 39.dp; else -> 43.dp })
-            .clip(RoundedCornerShape(if (drawer) 13.dp else 15.dp)))
-        Column(Modifier.weight(1f).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(title, Modifier.weight(1f), style = lettering(if (drawer) 14f else 15.3f, 540, tracking = .18f),
-                    color = if (selected) colors.primary else colors.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (loading) Box(Modifier.size(6.dp).background(colors.primary, CircleShape))
-                Text(stamp.format(DateTimeFormatter.ofPattern(pattern)), style = lettering(11.5f), color = colors.onSurfaceVariant)
-            }
-            Text(preview, style = lettering(if (drawer) 12f else 13f), color = colors.onSurfaceVariant,
+    Column(
+        modifier.fillMaxWidth().heightIn(min = if (drawer) 64.dp else 60.dp)
+            .padding(horizontal = if (drawer) 4.dp else 0.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(chat.title.ifBlank { "新聊天" }, Modifier.weight(1f),
+                style = lettering(if (drawer) 14f else 15.3f, 540, tracking = .18f),
+                color = if (selected) colors.primary else colors.onBackground,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (loading) Box(Modifier.size(6.dp).background(colors.primary, CircleShape))
         }
+        Text(preview, style = lettering(if (drawer) 12f else 13f), color = colors.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

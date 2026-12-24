@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -33,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.TextField
@@ -154,32 +153,9 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     val filesManager: FilesManager = koinInject()
 
-    if (settings.launchCount > 100 && (settings.launchCount - settings.sponsorAlertDismissedAt) >= 50) {
-        AlertDialog(
-            onDismissRequest = {
-                vm.updateSettings(settings.copy(sponsorAlertDismissedAt = settings.launchCount))
-            },
-            icon = { Icon(HugeIcons.WavingHand01, null) },
-            title = { Text(stringResource(R.string.setting_page_sponsor_alert_title)) },
-            text = { Text(stringResource(R.string.setting_page_sponsor_alert_desc)) },
-            confirmButton = {
-                Button(onClick = {
-                    vm.updateSettings(settings.copy(sponsorAlertDismissedAt = settings.launchCount))
-                    navController.navigate(Screen.SettingDonate)
-                }) {
-                    Text(stringResource(R.string.setting_page_sponsor_alert_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    vm.updateSettings(settings.copy(sponsorAlertDismissedAt = settings.launchCount))
-                }) {
-                    Text(stringResource(R.string.setting_page_sponsor_alert_dismiss))
-                }
-            },
-        )
-    }
-
+    // 仅在用户主动点按时展示。不根据启动次数弹窗。
+    val assets = LocalContext.current.assets
+    val hasSupportImage = remember(assets) { hasWeChatCard(assets) }
     val tokens = LocalStyleTokens.current
     var query by rememberSaveable { mutableStateOf("") }
     val term = query.trim()
@@ -188,7 +164,9 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
     }.filterValues { it.isNotEmpty() }
     val showGuide = "来信指南 帮助 教程 新手 常见问题".contains(term, true)
     val showVoice = "语音消息与语气识别 离线转写 SenseVoice".contains(term, true)
-    val showAbout = "关于与支持 分享 赞助 文档 QQ Discord".contains(term, true)
+    val support = stringResource(R.string.setting_page_donate)
+    val showAbout = "关于与支持 分享 文档 QQ Discord".contains(term, true) ||
+        (hasSupportImage && "$support 赞赏作者 微信赞赏码 赞助 支持作者 WeChat".contains(term, true))
 
     Scaffold(
         topBar = {
@@ -347,7 +325,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
                             headlineContent = { Text(stringResource(R.string.setting_page_documentation)) },
                         )
                     }
-                    item(
+                    if (hasSupportImage) item(
                         onClick = { navController.navigate(Screen.SettingDonate) },
                         leadingContent = { Icon(HugeIcons.InLove, null) },
                         supportingContent = { Text(stringResource(R.string.setting_page_donate_desc)) },

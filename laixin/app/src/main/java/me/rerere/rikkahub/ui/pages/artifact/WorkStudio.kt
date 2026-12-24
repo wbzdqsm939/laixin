@@ -92,7 +92,9 @@ internal fun WorkStudio(
                     TextButton(onClick = ::back) { Text(if (work != null && number != work.current.number) "返回" else "关闭") }
                 }
                 HorizontalDivider()
-                Box(Modifier.fillMaxWidth().weight(1f)) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    // 源码页不运行网页；重新运行更换内部 WebView，而不是替换布局树的宿主。
+                    WorkPreview(html, Modifier.fillMaxSize(), state, active = !source)
                     if (source) {
                         val lines = remember(html) { html.chunked(4096) }
                         SelectionContainer {
@@ -100,7 +102,7 @@ internal fun WorkStudio(
                                 items(lines) { Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) }
                             }
                         }
-                    } else WorkPreview(html, Modifier.fillMaxSize(), state)
+                    }
                 }
                 HorizontalDivider()
                 if (work != null && number != null && number != work.current.number) {

@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -73,6 +73,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
@@ -126,6 +128,7 @@ import me.rerere.rikkahub.service.VoiceCallService
 import me.rerere.rikkahub.ui.components.ui.KeepScreenOn
 import me.rerere.rikkahub.ui.components.ui.toComposeColor
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
+import me.rerere.rikkahub.ui.components.ui.permission.PermissionCamera
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionRecordAudio
 import me.rerere.rikkahub.ui.components.ui.permission.rememberPermissionState
 import me.rerere.rikkahub.ui.context.LocalASRState
@@ -141,7 +144,6 @@ import me.rerere.rikkahub.utils.SoundEffectPlayer
 import org.koin.compose.koinInject
 import java.io.File
 import kotlin.time.Duration.Companion.seconds
-import kotlin.uuid.Uuid
 
 enum class ExpandState {
     Collapsed, Files,
@@ -168,6 +170,7 @@ fun ChatInput(
     onVoiceMessage: ((url: String, duration: Long, transcript: String) -> Unit)? = null,
     autoStartVoice: Boolean = false,
     onVoiceCall: () -> Unit = {},
+    hasBlurSource: Boolean = true,
 ) {
     val toaster = LocalToaster.current
     val assistant = settings.getCurrentAssistant()
@@ -276,43 +279,79 @@ fun ChatInput(
         }
     }
 
-    // Camera launcher
-    var cameraOutputUri by remember { mutableStateOf<Uri?>(null) }
-    var cameraOutputFile by remember { mutableStateOf<File?>(null) }
-    val (_, launchCameraCrop) = useCropLauncher(
-        onCroppedImageReady = { croppedUri ->
-            state.addImages(filesManager.createChatFilesByContents(listOf(croppedUri)))
+    // 与输入框同生命周期，两个拍照入口共用同一组结果回调。只保存本机临时文件名。
+    val cameraHost = LocalActivity.current
+    val cameraChat = conversation.id.toString()
+    var cameraFile by rememberSaveable(cameraChat) { mutableStateOf<String?>(null) }
+    var cameraRequestFor by rememberSaveable(cameraChat) { mutableStateOf<String?>(null) }
+    fun cameraError() = toaster.show(context.getString(R.string.chat_camera_unavailable), type = ToastType.Warning)
+    fun clearCapture() {
+        cameraFile?.let { context.cacheDir.resolve(it).delete() }
+        cameraFile = null
+    }
+    fun addCapture(uri: Uri) {
+        val files = filesManager.createChatFilesByContents(listOf(uri))
+        if (files.isEmpty()) cameraError() else {
+            state.addImages(files)
             dismissExpand()
-        },
-        onCleanup = {
-            cameraOutputFile?.delete()
-            cameraOutputFile = null
-            cameraOutputUri = null
-        }
-    )
-    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { captureSuccessful ->
-        if (captureSuccessful && cameraOutputUri != null) {
-            if (settings.displaySetting.skipCropImage) {
-                state.addImages(filesManager.createChatFilesByContents(listOf(cameraOutputUri!!)))
-                cameraOutputFile?.delete()
-                cameraOutputFile = null
-                cameraOutputUri = null
-                dismissExpand()
-            } else {
-                launchCameraCrop(cameraOutputUri!!)
-            }
-        } else {
-            cameraOutputFile?.delete()
-            cameraOutputFile = null
-            cameraOutputUri = null
         }
     }
+    val (_, launchCameraCrop) = useCropLauncher(
+        onCroppedImageReady = { if (cameraFile != null) addCapture(it) },
+        onCleanup = ::clearCapture,
+    )
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        val file = cameraFile?.let { context.cacheDir.resolve(it) }
+        if (!success || file == null || file.length() == 0L) {
+            clearCapture()
+            if (success) cameraError()
+        } else try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            if (settings.displaySetting.skipCropImage) {
+                addCapture(uri)
+                clearCapture()
+            } else launchCameraCrop(uri)
+        } catch (_: Exception) {
+            clearCapture()
+            cameraError()
+        }
+    }
+    fun takePhoto() {
+        if (cameraFile != null) return
+        if (cameraHost == null || cameraHost.isFinishing || cameraHost.isDestroyed) {
+            cameraError()
+            return
+        }
+        try {
+            val file = File.createTempFile("camera_", ".jpg", context.cacheDir)
+            cameraFile = file.name
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            cameraLauncher.launch(uri)
+        } catch (_: Exception) {
+            clearCapture()
+            cameraError()
+        }
+    }
+    val cameraPermission = rememberPermissionState(setOf(PermissionCamera)) { results ->
+        val requested = cameraRequestFor
+        cameraRequestFor = null
+        if (requested == cameraChat) {
+            if (results[PermissionCamera.permission] == true) takePhoto()
+            else toaster.show(context.getString(R.string.chat_camera_denied), type = ToastType.Warning)
+        }
+    }
+    PermissionManager(permissionState = cameraPermission)
     val onLaunchCamera: () -> Unit = {
-        cameraOutputFile = context.cacheDir.resolve("camera_${Uuid.random()}.jpg")
-        cameraOutputUri = FileProvider.getUriForFile(
-            context, "${context.packageName}.fileprovider", cameraOutputFile!!
-        )
-        cameraLauncher.launch(cameraOutputUri!!)
+        dismissExpand()
+        cameraPermission.refreshPermissionStates()
+        cameraRequestFor = null
+        if (cameraPermission.allRequiredPermissionsGranted) takePhoto()
+        else if (cameraHost == null || cameraHost.isFinishing || cameraHost.isDestroyed) cameraError()
+        else {
+            cameraRequestFor = cameraChat
+            try { cameraPermission.requestPermissions() }
+            catch (_: IllegalStateException) { cameraRequestFor = null; cameraError() }
+        }
     }
 
     // Image picker launcher
@@ -555,9 +594,19 @@ fun ChatInput(
             Box(Modifier.fillMaxWidth().heightIn(max = panelMaxHeight)) { toolsPanel() }
         }
     }
-    val plain = settings.getCurrentAssistant().background == null && settings.displaySetting.chatBackgroundColor == null
+    val plain = assistant.background == null && settings.displaySetting.chatBackgroundColor == null
+    // 空白海景没有聊天列表的 hazeSource。原生 elevation 在透明面上会漏出矩形内阴影。
+    val surface = composerSurface(
+        tide, hasBlurSource, settings.displaySetting.enableBlurEffect, inputBgBitmap != null,
+        settings.displaySetting.inputFieldColor != null,
+    )
+    val fill = when (surface) {
+        ComposerSurface.BLUR, ComposerSurface.PICTURE -> Color.Transparent
+        ComposerSurface.CUSTOM -> settings.displaySetting.inputFieldColor?.toComposeColor() ?: hazeTintColor
+        ComposerSurface.PAPER -> hazeTintColor
+    }
     Surface(
-        color = if (tide && plain && !settings.displaySetting.enableBlurEffect) MaterialTheme.colorScheme.background else Color.Transparent,
+        color = if (tide && plain && surface != ComposerSurface.BLUR) MaterialTheme.colorScheme.background else Color.Transparent,
     ) {
         Column(
             modifier = modifier
@@ -573,22 +622,19 @@ fun ChatInput(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (tide) Modifier else Modifier.clip(LocalStyleTokens.current.composerShape))
+                    .then(if (tide && fill.alpha == 1f) tidePaperShadow(tokens.composerShape, fieldFocused) else Modifier)
+                    .clip(tokens.composerShape)
                     .then(
-                        if (settings.displaySetting.enableBlurEffect) Modifier.hazeEffect(
+                        if (surface == ComposerSurface.BLUR) Modifier.hazeEffect(
                             state = hazeState,
                             style = HazeMaterials.ultraThin(containerColor = hazeTintColor)
-                        )
-                        else Modifier
+                        ) else Modifier
                     ),
-                shape = LocalStyleTokens.current.composerShape,
+                shape = tokens.composerShape,
                 tonalElevation = 0.dp,
+                shadowElevation = 0.dp,
                 border = if (tide) tideEdge(fieldFocused) else null,
-                shadowElevation = if (tide) 4.dp else 0.dp,
-                // When background image is set, make surface transparent so image is visible
-                color = if (inputBgBitmap != null) Color.Transparent
-                    else if (settings.displaySetting.enableBlurEffect) Color.Transparent
-                    else settings.displaySetting.inputFieldColor?.let { it.toComposeColor() } ?: hazeTintColor,
+                color = fill,
             ) {
                 // Use Box so background image can match parent size
                 Box {

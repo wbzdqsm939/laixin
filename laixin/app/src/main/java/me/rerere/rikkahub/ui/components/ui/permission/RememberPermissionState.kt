@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -7,12 +7,15 @@
 package me.rerere.rikkahub.ui.components.ui.permission
 
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -54,46 +57,49 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
  */
 @Composable
 fun rememberPermissionState(
-    permissions: Set<PermissionInfo>
+    permissions: Set<PermissionInfo>,
+    onResult: (Map<String, Boolean>) -> Unit = {},
 ): PermissionState {
+    // Dialog / ModalBottomSheet 的 LocalContext 常常是 ContextThemeWrapper。
+    // 只从宿主取 Activity；没有宿主时不注册也不申请权限（例如静态预览）。
     val context = LocalContext.current
-    val activity = context as? ComponentActivity
-        ?: throw IllegalStateException("rememberPermissionState 必须在 ComponentActivity 中使用")
-
-    // 创建权限状态对象
-    val permissionState = remember(permissions) {
+    val registry = LocalActivityResultRegistryOwner.current
+    val activity = LocalActivity.current as? ComponentActivity ?: registry as? ComponentActivity
+    val permissionState = remember(permissions, context, activity, registry) {
         PermissionState(permissions, context, activity)
     }
+    if (activity == null || registry == null) return permissionState
+    val currentResult = rememberUpdatedState(onResult)
 
     // 多个权限请求启动器
     val multiplePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         permissionState.handlePermissionResult(results)
+        currentResult.value(results)
     }
 
     // 单个权限请求启动器
     val singlePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        // 获取最后请求的权限（通过当前rationale权限或者denied权限推断）
-        val lastRequestedPermission = permissionState.currentRationalePermissions.firstOrNull()?.permission
-            ?: permissionState.deniedPermissions.firstOrNull()?.permission
-
-        lastRequestedPermission?.let { permission ->
+        // ON_START / ON_RESUME 可能已经刷新过 deniedPermissions，不能由它反推单项请求。
+        val permission = permissionState.takeRequestedPermission() ?: permissions.singleOrNull()?.permission
+        if (permission != null) {
             permissionState.handleSinglePermissionResult(permission, granted)
+            currentResult.value(mapOf(permission to granted))
         }
     }
 
     // 设置启动器
-    LaunchedEffect(multiplePermissionLauncher, singlePermissionLauncher) {
+    LaunchedEffect(permissionState, multiplePermissionLauncher, singlePermissionLauncher) {
         permissionState.setPermissionLaunchers(multiplePermissionLauncher, singlePermissionLauncher)
     }
 
     // 监听生命周期变化，更新权限状态
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, permissionState) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
@@ -119,7 +125,7 @@ fun rememberPermissionState(
     }
 
     // 初始化时更新权限状态
-    LaunchedEffect(Unit) {
+    LaunchedEffect(permissionState) {
         permissionState.updatePermissionStates()
     }
 

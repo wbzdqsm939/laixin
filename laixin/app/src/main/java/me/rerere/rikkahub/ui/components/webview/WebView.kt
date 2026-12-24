@@ -8,7 +8,11 @@ package me.rerere.rikkahub.ui.components.webview
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
-import android.util.Log
+import android.content.Context
+import android.view.Gravity
+import android.widget.FrameLayout
+import android.widget.TextView
+import android.webkit.RenderProcessGoneDetail
 import android.view.ViewGroup.LayoutParams
 import android.webkit.ConsoleMessage
 import android.webkit.WebChromeClient
@@ -16,7 +20,9 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -28,62 +34,134 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 
-private const val TAG = "WebView"
-
-internal class MyWebChromeClient(private val state: WebViewState) : WebChromeClient() {
+internal class MyWebChromeClient(private val state: WebViewState, private val owner: WebView) : WebChromeClient() {
     override fun onProgressChanged(view: WebView?, newProgress: Int) {
-        state.loadingProgress = newProgress / 100f
+        if (state.webView === owner) state.loadingProgress = newProgress / 100f
     }
 
     override fun onReceivedTitle(view: WebView?, title: String?) {
-        super.onReceivedTitle(view, title)
-        state.pageTitle = title
+        if (state.webView === owner) state.pageTitle = title
     }
 
     override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
-        state.pushConsoleMessage(consoleMessage)
-        if (consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.ERROR || consoleMessage.messageLevel() == ConsoleMessage.MessageLevel.WARNING) {
-            Log.e(
-                TAG,
-                "onConsoleMessage:  ${consoleMessage.message()}  ${consoleMessage.lineNumber()}  ${consoleMessage.sourceId()}"
-            )
-        }
-        return super.onConsoleMessage(consoleMessage);
+        if (state.webView === owner) state.pushConsoleMessage(consoleMessage)
+        return true
     }
 }
 
-internal class MyWebViewClient(private val state: WebViewState) : WebViewClient() {
+internal class MyWebViewClient(
+    private val state: WebViewState, private val gone: (WebView) -> Unit,
+) : WebViewClient() {
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-        super.onPageStarted(view, url, favicon)
+        if (view == null || state.webView !== view) return
         state.isLoading = true
-        state.currentUrl = url // Update current URL
+        state.currentUrl = url
     }
 
     override fun onPageFinished(view: WebView?, url: String?) {
-        super.onPageFinished(view, url)
+        if (view == null || state.webView !== view) return
         state.isLoading = false
-        state.loadingProgress = 0f // Reset progress when finished
-        state.pageTitle = view?.title // Update title
-        state.canGoBack = view?.canGoBack() == true
-        state.canGoForward = view?.canGoForward() == true
+        state.loadingProgress = 0f
+        state.pageTitle = view.title
+        state.canGoBack = view.canGoBack()
+        state.canGoForward = view.canGoForward()
+    }
+
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        gone(view)
+        return true
     }
 }
 
-private fun WebView.resetState(
-    interfaces: Map<String, Any>,
-    clearClients: Boolean = false,
-) {
-    stopLoading()
-    interfaces.forEach { (name, _) ->
-        removeJavascriptInterface(name)
+/** 普通消息预览与图表使用的宿主。与作品的离线沙箱分开，不在两者间复用网页或接口。 */
+private class PageHost(context: Context) : FrameLayout(context) {
+    private var bound: WebViewState? = null
+    private var browser: WebView? = null
+    private var displayed: WebContent? = null
+
+    fun release(dead: Boolean = false) {
+        val old = browser
+        browser = null
+        if (old != null) {
+            val state = bound
+            if (state?.webView === old) state.webView = null
+            if (old.parent === this) removeView(old)
+            if (!dead) {
+                old.webChromeClient = null
+                old.webViewClient = WebViewClient()
+                state?.interfaces?.keys?.forEach { old.removeJavascriptInterface(it) }
+                old.stopLoading()
+            }
+            old.destroy()
+        }
+        removeAllViews()
+        displayed = null
+        bound = null
     }
-    if (clearClients) {
-        webChromeClient = null
-        webViewClient = WebViewClient()
+
+    private fun failed(state: WebViewState) {
+        bound = state
+        state.isLoading = false
+        state.canGoBack = false
+        state.canGoForward = false
+        addView(TextView(context).apply {
+            text = "网页组件已停止，请点刷新或返回后重试。"
+            gravity = Gravity.CENTER
+        }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    fun updatePage(state: WebViewState, created: (WebView) -> Unit, updated: (WebView) -> Unit) {
+        val reload = state.forceReload
+        val content = state.content
+        if (bound !== state || (browser == null && reload)) {
+            release()
+            bound = state
+            try {
+                val page = WebView(context)
+                browser = page
+                state.webView = page
+                created(page)
+                page.settings.apply {
+                    domStorageEnabled = true
+                    allowContentAccess = true
+                    javaScriptEnabled = state.javaScriptEnabled
+                    apply(state.settings)
+                }
+                page.webChromeClient = MyWebChromeClient(state, page)
+                page.webViewClient = MyWebViewClient(state) { dead ->
+                    if (browser === dead) {
+                        release(dead = true)
+                        failed(state)
+                    }
+                }
+                state.interfaces.forEach { (name, obj) -> page.addJavascriptInterface(obj, name) }
+                addView(page, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            } catch (_: RuntimeException) {
+                release()
+                state.forceReload = false
+                failed(state)
+                return
+            }
+        }
+        val page = browser ?: return
+        if (state.webView !== page) return
+        if (page.settings.javaScriptEnabled != state.javaScriptEnabled) page.settings.javaScriptEnabled = state.javaScriptEnabled
+        if (content != displayed || reload) {
+            if (reload && content == displayed) page.reload()
+            else when (content) {
+                is WebContent.Url -> if (content.url.isNotEmpty()) page.loadUrl(content.url, content.additionalHttpHeaders)
+                is WebContent.Data -> page.loadDataWithBaseURL(content.baseUrl, content.data,
+                    content.mimeType, content.encoding, content.historyUrl)
+                WebContent.NavigatorOnly -> Unit
+            }
+            displayed = content
+            state.forceReload = false
+        }
+        updated(page)
     }
 }
 
-@SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
 @Composable
 fun WebView(
     state: WebViewState,
@@ -91,105 +169,18 @@ fun WebView(
     onCreated: (WebView) -> Unit = {},
     onUpdated: (WebView) -> Unit = {},
 ) {
-    // Remember the clients based on the state
-    val webChromeClient = remember { MyWebChromeClient(state) }
-    val webViewClient = remember { MyWebViewClient(state) }
-
-    Box(
-        modifier = modifier
-    ) {
+    // 加载结束仅改变透明度，不在放置阶段前后添加或移除 Box 的子节点。
+    Box(modifier) {
         AndroidView(
-            factory = { context ->
-                WebView(context).apply {
-                    layoutParams = LayoutParams(
-                        LayoutParams.MATCH_PARENT,
-                        LayoutParams.MATCH_PARENT
-                    )
-
-                    state.webView = this // Assign the WebView instance to the state
-
-                    onCreated(this)
-
-                    settings.javaScriptEnabled = true // Enable JavaScript
-                    settings.domStorageEnabled = true
-                    settings.allowContentAccess = true
-                    settings.apply(state.settings)
-
-                    // Use the created clients
-                    this.webChromeClient = webChromeClient
-                    this.webViewClient = webViewClient
-
-                    state.interfaces.forEach { (name, obj) ->
-                        addJavascriptInterface(obj, name)
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxWidth(), // Make WebView fill the width
-            onReset = {
-                it.resetState(state.interfaces)
-                Log.d(TAG, "AndroidView: Resetting WebView")
-            },
-            onRelease = {
-                it.resetState(state.interfaces, clearClients = true)
-                if (state.webView === it) {
-                    state.webView = null
-                }
-                Log.d(TAG, "AndroidView: Releasing WebView")
-            },
-            update = { webView ->
-                state.webView = webView
-                state.interfaces.forEach { (name, obj) ->
-                    webView.addJavascriptInterface(obj, name)
-                }
-                Log.d(TAG, "AndroidView: Updating WebView")
-                // Ensure clients are updated if state changes (though unlikely here)
-                // webView.webChromeClient = webChromeClient
-                // webView.webViewClient = webViewClient
-
-                // Update settings that might change
-                webView.settings.javaScriptEnabled = state.javaScriptEnabled
-
-                when (val content = state.content) {
-                    is WebContent.Url -> {
-                        val url = content.url
-                        // Only load new URL if it's different from the current one or if the state forces reload
-                        // Also check if the webView's url is null or blank, which might happen initially
-                        val currentWebViewUrl = webView.url
-                        if (url.isNotEmpty() && (currentWebViewUrl.isNullOrBlank() || url != currentWebViewUrl || state.forceReload)) {
-                            webView.loadUrl(content.url, content.additionalHttpHeaders)
-                            state.forceReload = false // Reset force reload flag
-                        }
-                    }
-
-                    is WebContent.Data -> {
-                        if (content != state.lastLoadedData || state.forceReload) {
-                            webView.loadDataWithBaseURL(
-                                content.baseUrl,
-                                content.data,
-                                content.mimeType,
-                                content.encoding,
-                                content.historyUrl
-                            )
-                            state.lastLoadedData = content
-                            state.forceReload = false
-                        }
-                    }
-
-                    WebContent.NavigatorOnly -> {
-                        // NO-OP: State changes related to navigation are handled by the methods in WebViewState
-                    }
-                }
-                onUpdated(webView)
-            }
+            factory = { PageHost(it) },
+            modifier = Modifier.fillMaxSize(),
+            onRelease = { it.release() },
+            update = { it.updatePage(state, onCreated, onUpdated) },
         )
-
-        // Loading Progress Indicator
-        if (state.isLoading) {
-            LinearProgressIndicator(
-                progress = { state.loadingProgress },
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
+        LinearProgressIndicator(
+            progress = { state.loadingProgress },
+            modifier = Modifier.fillMaxWidth().graphicsLayer { alpha = if (state.isLoading) 1f else 0f },
+        )
     }
 }
 
@@ -221,7 +212,6 @@ class WebViewState(
     // --- Content State ---
     var content: WebContent by mutableStateOf(initialContent)
     internal var forceReload: Boolean by mutableStateOf(false) // Internal state to force URL reload if needed
-    internal var lastLoadedData: WebContent.Data? = null
 
     // --- Loading State ---
     var isLoading: Boolean by mutableStateOf(false)
@@ -251,7 +241,7 @@ class WebViewState(
     // --- WebView Instance ---
     // Hold the WebView instance internally to perform actions.
     // Be cautious with this reference, ensure it doesn't leak context.
-    internal var webView: WebView? by mutableStateOf(null)
+    internal var webView: WebView? = null
 
     // --- Public Actions ---
 
@@ -285,17 +275,8 @@ class WebViewState(
     }
 
     fun reload() {
-        // Set forceReload flag for URL content type to ensure `update` block reloads
+        // 由宿主执行一次，避免直接 reload 和重组后再次 loadData 同时运行。
         forceReload = true
-        // Trigger recomposition/update by changing the content reference slightly,
-        // even if the URL is the same. Assigning the same Url object might not trigger update.
-        // Or simply call webView?.reload() directly.
-        webView?.reload()
-        // If content is Data, reloading might mean re-setting the data.
-        if (content is WebContent.Data) {
-            // Re-assign to trigger update block if necessary
-            content = (content as WebContent.Data).copy()
-        }
     }
 
     fun stopLoading() {
@@ -320,7 +301,7 @@ fun rememberWebViewState(
     additionalHttpHeaders: Map<String, String> = emptyMap(),
     interfaces: Map<String, Any> = emptyMap(),
     settings: WebSettings.() -> Unit = {},
-) = remember(url, additionalHttpHeaders) { // Use keys for better recomposition control
+) = remember(url, additionalHttpHeaders, interfaces) { // Use keys for better recomposition control
     WebViewState(
         initialContent = WebContent.Url(url, additionalHttpHeaders),
         interfaces = interfaces,
@@ -337,7 +318,7 @@ fun rememberWebViewState(
     historyUrl: String? = null,
     interfaces: Map<String, Any> = emptyMap(),
     settings: WebSettings.() -> Unit = {},
-) = remember(data, baseUrl, encoding, mimeType, historyUrl) { // Use keys
+) = remember(data, baseUrl, encoding, mimeType, historyUrl, interfaces) { // Use keys
     WebViewState(
         initialContent = WebContent.Data(data, baseUrl, encoding, mimeType, historyUrl),
         interfaces = interfaces,

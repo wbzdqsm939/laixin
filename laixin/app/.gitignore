@@ -2,3 +2,6 @@
 /release
 google-services.json
 app.key
+
+# 仅在本机给发布版提供作者的微信赞赏图，不随源码分发。
+/src/release/assets/support/

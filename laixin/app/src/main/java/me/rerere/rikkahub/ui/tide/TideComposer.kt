@@ -10,6 +10,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.shadow.Shadow as PaperShadow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,3 +103,18 @@ internal fun tideEdge(focus: Boolean): BorderStroke = BorderStroke(1.dp, when {
     LocalDarkMode.current -> Color(0x33bcdefb)
     else -> Color(0x2b294954)
 })
+
+/** 只在不透明纸面下绘制圆角软阴影。图片、半透明自选色、模糊层靠细边线分隔。 */
+@Composable
+internal fun tidePaperShadow(shape: Shape, focus: Boolean): Modifier {
+    val night = LocalDarkMode.current
+    val ink = when {
+        focus -> MaterialTheme.colorScheme.primary.copy(alpha = .08f)
+        night -> Color(0x40070c14)
+        else -> Color(0x101c4c5b)
+    }
+    return Modifier.dropShadow(shape, PaperShadow(
+        radius = if (night) 14.dp else 9.dp, color = ink,
+        offset = DpOffset(0.dp, if (focus) 3.dp else 4.dp),
+    ))
+}

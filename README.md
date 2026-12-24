@@ -146,6 +146,10 @@
 
 路线图记录已实现范围、限制与后续计划；可从下方查看。
 
+## 安装与核验
+
+[发行页](https://github.com/wbzdqsm939/laixin/releases)中如果已有可访问的正式版，请选 `Inkwell-v版本号-arm64.apk`，不要下载名为 Source code 的源码压缩包来安装。支持 Android 8.0 及以上的 arm64-v8a 设备。可对照该版本说明中的 SHA-256 检查文件。私有期间只有具有仓库读取权限的账户可以下载。
+
 ## 文档与源码
 
 - [完整中文介绍与项目文档](laixin/README_ZH_CN.md)

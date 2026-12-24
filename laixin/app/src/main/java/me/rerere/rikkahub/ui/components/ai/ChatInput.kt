@@ -6,6 +6,10 @@
 
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.tide.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
 import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.platform.LocalConfiguration
@@ -163,10 +167,14 @@ fun ChatInput(
     onLongSendClick: () -> Unit,
     onVoiceMessage: ((url: String, duration: Long, transcript: String) -> Unit)? = null,
     autoStartVoice: Boolean = false,
+    onVoiceCall: () -> Unit = {},
 ) {
     val toaster = LocalToaster.current
     val assistant = settings.getCurrentAssistant()
     val tokens = LocalStyleTokens.current
+    val tide = tokens.coastalLayout
+    val metrics = TideMetrics(LocalConfiguration.current.screenWidthDp.toFloat(), LocalConfiguration.current.screenHeightDp.toFloat())
+    var fieldFocused by remember { mutableStateOf(false) }
     val hazeTintColor = if (tokens.layeredInput) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface
     val panelMaxHeight = (LocalConfiguration.current.screenHeightDp * 0.50f).dp
 
@@ -497,22 +505,75 @@ fun ChatInput(
         } else null
     }
 
+    val voiceToggle: () -> Unit = {
+        when {
+            asrState.isRecording -> asr.stop()
+            pad -> pad = false
+            loading -> android.widget.Toast.makeText(context, "请等待当前回复完成", 0).show()
+            !Sense.ready(context) -> guide = true
+            settings.getCurrentChatModel() == null -> android.widget.Toast.makeText(context, "请先选择聊天模型", 0).show()
+            !asrPermission.allRequiredPermissionsGranted -> asrPermission.requestPermissions()
+            else -> { dismissExpand(); keyboardController?.hide(); pad = true }
+        }
+    }
+    val voiceEnabled = onVoiceMessage != null && !isVoiceCallActive && !state.isEditing()
+    val toolsPanel: @Composable () -> Unit = {
+                        FilesPicker(
+                            conversation = conversation,
+                            state = state,
+                            assistant = assistant,
+                            mcpManager = mcpManager,
+                            onCompressContext = onCompressContext,
+                            onUpdateAssistant = onUpdateAssistant,
+                            showInjectionSheet = showInjectionSheet,
+                            onShowInjectionSheetChange = { showInjectionSheet = it },
+                            showCompressDialog = showCompressDialog,
+                            onShowCompressDialogChange = { showCompressDialog = it },
+                            onDismiss = { dismissExpand() },
+                            onTakePic = onLaunchCamera,
+                            tideVoice = if (voiceEnabled) ({ dismissExpand(); voiceToggle() }) else null,
+                            tideCall = { dismissExpand(); onVoiceCall() },
+                            tideModel = { model -> onUpdateChatModel(model); dismissExpand() },
+                            onPickImage = { imagePickerLauncher.launch("image/*") },
+                            onPickVideo = { videoPickerLauncher.launch("video/*") },
+                            onPickAudio = { audioPickerLauncher.launch("audio/*") },
+                            onPickFile = { filePickerLauncher.launch(arrayOf("*/*")) },
+                        )
+    }
+    if (tide && expand == ExpandState.Files) {
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = { dismissExpand() },
+            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.background,
+            shape = RoundedCornerShape(topStart = 27.dp, topEnd = 27.dp), dragHandle = null) {
+            Box(Modifier.fillMaxWidth().padding(top = 9.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(35.dp, 4.dp).background(MaterialTheme.colorScheme.outlineVariant, CircleShape))
+            }
+            Row(Modifier.fillMaxWidth().padding(start = 21.dp, end = 11.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("更多工具", Modifier.weight(1f), style = lettering(18f, 570))
+                TideButton(Glyph.Close, "关闭", 19.dp) { dismissExpand() }
+            }
+            Box(Modifier.fillMaxWidth().heightIn(max = panelMaxHeight)) { toolsPanel() }
+        }
+    }
+    val plain = settings.getCurrentAssistant().background == null && settings.displaySetting.chatBackgroundColor == null
     Surface(
-        color = Color.Transparent,
+        color = if (tide && plain && !settings.displaySetting.enableBlurEffect) MaterialTheme.colorScheme.background else Color.Transparent,
     ) {
         Column(
             modifier = modifier
-                .then(if (expand == ExpandState.Files) Modifier.statusBarsPadding() else Modifier)
+                .then(if (!tide && expand == ExpandState.Files) Modifier.statusBarsPadding() else Modifier)
                 .imePadding()
                 .navigationBarsPadding()
-                .padding(horizontal = tokens.chatGutter),
+                .padding(horizontal = if (tide) metrics.dock.dp else tokens.chatGutter)
+                .then(if (tide) Modifier.padding(top = if (metrics.short) 5.dp else 6.dp,
+                    bottom = if (imeVisile) 6.dp else if (metrics.short) 10.dp else 14.dp) else Modifier),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Input area with optional background image
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(LocalStyleTokens.current.composerShape)
+                    .then(if (tide) Modifier else Modifier.clip(LocalStyleTokens.current.composerShape))
                     .then(
                         if (settings.displaySetting.enableBlurEffect) Modifier.hazeEffect(
                             state = hazeState,
@@ -522,6 +583,8 @@ fun ChatInput(
                     ),
                 shape = LocalStyleTokens.current.composerShape,
                 tonalElevation = 0.dp,
+                border = if (tide) tideEdge(fieldFocused) else null,
+                shadowElevation = if (tide) 4.dp else 0.dp,
                 // When background image is set, make surface transparent so image is visible
                 color = if (inputBgBitmap != null) Color.Transparent
                     else if (settings.displaySetting.enableBlurEffect) Color.Transparent
@@ -542,9 +605,17 @@ fun ChatInput(
                         )
                     }
                     Column(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                        modifier = if (tide) Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp)
+                            else Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (tide) 1.dp else 2.dp)
                     ) {
+                        state.quotation?.let { quote ->
+                            Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text("「$quote」", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.primary)
+                                TideButton(Glyph.Close, "取消引用", 16.dp, hit = 36.dp) { state.quotation = null }
+                            }
+                        }
                         if (state.messageContent.isNotEmpty()) {
                             MediaFileInputRow(state = state)
                         }
@@ -555,10 +626,38 @@ fun ChatInput(
                             }
                         } else TextInputRow(
                             state = state,
-                            onSendMessage = { sendMessage() }
+                            onSendMessage = { sendMessage() },
+                            tideVoice = if (tide && voiceEnabled) voiceToggle else null,
+                            recording = asrState.isRecording, onFocus = { fieldFocused = it },
                         )
 
-                        Row(
+                        if (tide) TideToolbar(
+                            state, loading, asrState.isRecording,
+                            onPlus = { focusManager.clearFocus(); keyboardController?.hide(); expandToggle(ExpandState.Files) },
+                            search = {
+                                SearchPickerButton(enableSearch = enableSearch, settings = settings,
+                                    onToggleSearch = onToggleSearch, onUpdateSearchService = onUpdateSearchService,
+                                    model = settings.getCurrentChatModel())
+                            },
+                            thought = {
+                                if (pad) TideButton(Glyph.Close, "返回键盘", click = voiceToggle)
+                                else if (settings.getCurrentChatModel()?.abilities?.contains(ModelAbility.REASONING) == true) {
+                                    ReasoningButton(reasoningLevel = assistant.reasoningLevel, onlyIcon = true,
+                                        onUpdateReasoningLevel = { onUpdateAssistant(assistant.copy(reasoningLevel = it)) })
+                                } else TideButton(Glyph.Thought, "当前模型不支持调整思考深度", 21.dp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, hit = 40.dp) {
+                                    toaster.show("当前模型不支持调整思考深度", type = ToastType.Normal)
+                                }
+                            },
+                            model = {
+                                ModelSelector(modelId = assistant.chatModelId ?: settings.chatModelId,
+                                    providers = settings.providers, type = ModelType.CHAT,
+                                    anchor = { open -> TideModelPill(settings.getCurrentChatModel()?.displayName ?: "模型", open) },
+                                    onSelect = { onUpdateChatModel(it); dismissExpand() })
+                            },
+                            onSend = { dismissExpand(); sendMessage() },
+                            onLongSend = { dismissExpand(); sendMessageWithoutAnswer() },
+                        ) else Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 4.dp),
@@ -622,17 +721,7 @@ fun ChatInput(
                             }
 
                             if(onVoiceMessage!=null && !isVoiceCallActive && !state.isEditing()) {
-                                ActionIconButton(onClick={
-                                    when {
-                                        asrState.isRecording -> asr.stop()
-                                        pad -> pad=false
-                                        loading -> android.widget.Toast.makeText(context,"请等待当前回复完成",0).show()
-                                        !Sense.ready(context) -> guide=true
-                                        settings.getCurrentChatModel()==null -> android.widget.Toast.makeText(context,"请先选择聊天模型",0).show()
-                                        !asrPermission.allRequiredPermissionsGranted -> asrPermission.requestPermissions()
-                                        else -> {dismissExpand();keyboardController?.hide();pad=true}
-                                    }
-                                }) {
+                                ActionIconButton(onClick = voiceToggle) {
                                     if(asrState.isRecording) Text("■") else if(pad) Text("⌨") else Waves(false,false,true)
                                 }
                             }
@@ -706,7 +795,7 @@ fun ChatInput(
             }
 
             // Expanded content
-            Box(
+            if (!tide) Box(
                 modifier = Modifier
                     .animateContentSize()
                     .fillMaxWidth()
@@ -733,24 +822,7 @@ fun ChatInput(
                         tonalElevation = 0.dp,
                         color = if (settings.displaySetting.enableBlurEffect) Color.Transparent else hazeTintColor,
                     ) {
-                        FilesPicker(
-                            conversation = conversation,
-                            state = state,
-                            assistant = assistant,
-                            mcpManager = mcpManager,
-                            onCompressContext = onCompressContext,
-                            onUpdateAssistant = onUpdateAssistant,
-                            showInjectionSheet = showInjectionSheet,
-                            onShowInjectionSheetChange = { showInjectionSheet = it },
-                            showCompressDialog = showCompressDialog,
-                            onShowCompressDialogChange = { showCompressDialog = it },
-                            onDismiss = { dismissExpand() },
-                            onTakePic = onLaunchCamera,
-                            onPickImage = { imagePickerLauncher.launch("image/*") },
-                            onPickVideo = { videoPickerLauncher.launch("video/*") },
-                            onPickAudio = { audioPickerLauncher.launch("audio/*") },
-                            onPickFile = { filePickerLauncher.launch(arrayOf("*/*")) },
-                        )
+                        toolsPanel()
                     }
                 }
             }
@@ -782,6 +854,7 @@ private fun ActionIconButton(
 private fun TextInputRow(
     state: ChatInputState,
     onSendMessage: () -> Unit,
+    tideVoice: (() -> Unit)?, recording: Boolean, onFocus: (Boolean) -> Unit,
 ) {
     val displaySettings = LocalDisplaySettings.current
     val filesManager: FilesManager = koinInject()
@@ -858,7 +931,33 @@ private fun TextInputRow(
         val fieldFill = if (LocalStyleTokens.current.layeredInput) {
             MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f)
         } else Color.Transparent
-        TextField(
+        if (atSea) {
+            val colors = MaterialTheme.colorScheme
+            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (quickMessages.isNotEmpty()) QuickMessageButton(quickMessages = quickMessages, state = state)
+                BasicTextField(
+                    state = state.textContent,
+                    modifier = Modifier.weight(1f).contentReceiver(receiveContentListener)
+                        .onFocusChanged { isFocused = it.isFocused; onFocus(it.isFocused) },
+                    textStyle = lettering(16f, height = 25f).copy(color = colors.onSurface),
+                    cursorBrush = SolidColor(colors.primary),
+                    lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = if (LocalConfiguration.current.screenHeightDp < 500) 2 else 5),
+                    keyboardOptions = KeyboardOptions(imeAction = if (displaySettings.sendOnEnter) ImeAction.Send else ImeAction.Default),
+                    onKeyboardAction = { if (displaySettings.sendOnEnter && !state.isEmpty()) onSendMessage() },
+                    decorator = { inner ->
+                        Box(Modifier.heightIn(min = 43.dp), contentAlignment = Alignment.CenterStart) {
+                            if (state.textContent.text.isEmpty()) Text("给${assistant.name.ifBlank { "来信" }}写点什么…",
+                                style = lettering(15.2f), color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            inner()
+                        }
+                    },
+                )
+                if (isFocused && !state.isEmpty()) TideButton(Glyph.Up, "全屏编辑", 18.dp, colors.onSurfaceVariant) { isFullScreen = true }
+                if (tideVoice != null) TideButton(if (recording) Glyph.Stop else Glyph.Mic,
+                    if (recording) "停止录音" else "语音消息", 20.dp, colors.onSurfaceVariant, click = tideVoice)
+            }
+        } else TextField(
             state = state.textContent,
             modifier = Modifier
                 .fillMaxWidth()

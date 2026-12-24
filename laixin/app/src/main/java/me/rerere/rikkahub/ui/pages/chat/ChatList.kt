@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.tide.*
+
 import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Tick01
@@ -325,17 +327,23 @@ private fun ChatListNormal(
             }
         }
         val tokens = LocalStyleTokens.current
+        val device = androidx.compose.ui.platform.LocalConfiguration.current
+        val metrics = TideMetrics(device.screenWidthDp.toFloat(), device.screenHeightDp.toFloat())
+        val coastal = tokens.coastalLayout
         LazyColumn(
             state = state,
-            contentPadding = PaddingValues(tokens.pageGutter) + PaddingValues(bottom = 32.dp + innerPadding.calculateBottomPadding()),
+            contentPadding = if (coastal) PaddingValues(
+                start = metrics.gutter.dp, end = metrics.gutter.dp, top = if (metrics.short) 13.dp else 21.dp,
+                bottom = 14.dp + innerPadding.calculateBottomPadding(),
+            ) else PaddingValues(tokens.pageGutter) + PaddingValues(bottom = 32.dp + innerPadding.calculateBottomPadding()),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(tokens.messageGap),
+            verticalArrangement = Arrangement.spacedBy(if (coastal && metrics.short) 19.dp else tokens.messageGap),
             modifier = Modifier
                 .fillMaxSize()
                 .hazeSource(state = hazeState)
                 .padding(top = innerPadding.calculateTopPadding()),
         ) {
-            if (displayNodes.isEmpty() && !loading && errors.isEmpty()) {
+            if (displayNodes.isEmpty() && !loading && errors.isEmpty() && !coastal) {
                 item(key = "empty_state") {
                     Column(
                         modifier = Modifier
@@ -365,6 +373,9 @@ private fun ChatListNormal(
                 key = { index, item -> item.id },
             ) { index, node ->
                 Column {
+                    if (coastal && (index == 0 || displayNodes[index - 1].currentMessage.createdAt.date != node.currentMessage.createdAt.date)) {
+                        TideDateLine(node.currentMessage)
+                    }
                     ListSelectableItem(
                         key = node.id,
                         onSelectChange = {
@@ -444,7 +455,7 @@ private fun ChatListNormal(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        RabbitLoadingIndicator(
+                        if (coastal) TideThinkingDots() else RabbitLoadingIndicator(
                             modifier = Modifier.size(28.dp)
                         )
                         AnimatedVisibility(
@@ -589,6 +600,17 @@ private fun ChatListNormal(
                 state = state
             )
 
+            if (coastal && settings.displaySetting.showMessageJumper && !captureProgress && !selecting) {
+                val below by remember(state) { androidx.compose.runtime.derivedStateOf { state.canScrollForward } }
+                if (below && !isRecentScroll && !state.isScrollInProgress && !loading) {
+                    Surface(Modifier.align(Alignment.BottomEnd).padding(end = 17.dp, bottom = 9.dp),
+                        shape = CircleShape, shadowElevation = 3.dp) {
+                        TideButton(Glyph.Down, "回到底部", color = MaterialTheme.colorScheme.primary) {
+                            scope.launch { state.scrollToItem((state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) }
+                        }
+                    }
+                }
+            }
             // Suggestion
             if (conversation.chatSuggestions.isNotEmpty() && !captureProgress) {
                 ChatSuggestionsRow(

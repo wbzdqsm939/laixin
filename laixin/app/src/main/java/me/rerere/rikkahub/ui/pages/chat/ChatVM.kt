@@ -72,6 +72,27 @@ class ChatVM(
 
     // 聊天输入状态 - 保存在 ViewModel 中避免 TransactionTooLargeException
     val inputState = ChatInputState()
+    private var startupHandled = false
+    private var keepDraft = true
+    fun beginInput(): Boolean {
+        if (startupHandled) return false
+        startupHandled = true
+        return true
+    }
+
+    suspend fun restoreTideDraft() {
+        try { initialized.await() }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { return }
+        if (!inputState.isEmpty() || inputState.isEditing() || inputState.messageContent.isNotEmpty()) return
+        val c = conversation.value
+        if (c.messageNodes.isEmpty()) return
+        val draft = me.rerere.rikkahub.ui.tide.tideDrafts.take(c.assistantId.toString(), c.id.toString()) ?: return
+        inputState.setMessageText(draft.text)
+        inputState.quotation = draft.quote
+    }
+    var conversationReady by mutableStateOf(false)
+        private set
 
     // 异步任务 (从ChatService获取，响应式)
     val conversationJob: StateFlow<Job?> =
@@ -157,6 +178,7 @@ class ChatVM(
         viewModelScope.launch {
             try {
                 chatService.initializeConversation(_conversationId)
+                conversationReady = true
                 initialized.complete(Unit)
             } catch (e: Exception) {
                 initialized.completeExceptionally(e)
@@ -170,6 +192,13 @@ class ChatVM(
     }
 
     override fun onCleared() {
+        val c = conversation.value
+        if (keepDraft && conversationReady && c.messageNodes.isNotEmpty() && lastWorkTicket == null &&
+            settings.value.uiStyleId == me.rerere.rikkahub.ui.theme.UiStyle.TIDE.id &&
+            !inputState.isEditing() && inputState.messageContent.isEmpty()) {
+            me.rerere.rikkahub.ui.tide.tideDrafts.save(c.assistantId.toString(), c.id.toString(),
+                inputState.textContent.text.toString(), inputState.quotation)
+        }
         super.onCleared()
         // 移除对话引用
         chatService.removeConversationReference(_conversationId)
@@ -360,6 +389,8 @@ class ChatVM(
     }
 
     fun deleteConversation(conversation: Conversation) {
+        if (conversation.id == _conversationId) keepDraft = false
+        me.rerere.rikkahub.ui.tide.tideDrafts.forget(conversation.id.toString())
         viewModelScope.launch {
             conversationRepo.deleteConversation(conversation)
         }

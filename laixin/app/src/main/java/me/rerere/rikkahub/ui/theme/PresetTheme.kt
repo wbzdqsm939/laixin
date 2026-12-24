@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.theme
 
+import me.rerere.rikkahub.ui.tide.*
+
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import me.rerere.rikkahub.ui.theme.presets.AutumnThemePreset
@@ -37,7 +39,7 @@ val PresetThemes by lazy {
         AutumnThemePreset,
         BlackThemePreset,
         ClaudeThemePreset,
-    )
+    ) + tidePalettes
 }
 
 fun findPresetTheme(id: String): PresetTheme {

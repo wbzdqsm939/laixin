@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.tide.*
+
 import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import androidx.activity.ComponentActivity
 import android.graphics.BitmapFactory
@@ -117,7 +119,10 @@ fun ChatDrawerContent(
     vm: ChatVM,
     settings: Settings,
     current: Conversation,
+    wide: Boolean = false,
+    close: () -> Unit = {},
 ) {
+    val coastal = atSea
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val toaster = LocalToaster.current
@@ -177,8 +182,53 @@ fun ChatDrawerContent(
     // Menu popup 状态
     var showMenuPopup by remember { mutableStateOf(false) }
 
+    val conversationRows: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
+            ConversationList(
+                current = current,
+                conversations = conversations,
+                conversationJobs = conversationJobs.keys,
+                listState = conversationListState,
+                drawerItemAlpha = settings.displaySetting.drawerItemAlpha,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                onClick = {
+                    if (coastal && it.id == current.id) close() else navigateToChatPage(navController, it.id)
+                },
+                onRegenerateTitle = {
+                    vm.generateTitle(it, true)
+                },
+                onDelete = {
+                    vm.deleteConversation(it)
+                    // Refresh the conversation list to immediately remove the deleted item
+                    // This fixes the issue where deleted conversations sometimes remain visible
+                    // until manually clicked (issue #747)
+                    conversations.refresh()
+                    if (it.id == current.id) {
+                        navigateToChatPage(navController)
+                    }
+                },
+                onPin = {
+                    vm.updatePinnedStatus(it)
+                },
+                onMoveToAssistant = {
+                    conversationToMove = it
+                    showMoveToAssistantSheet = true
+                },
+                onMoveToFolder = {
+                    conversationToMoveFolder = it
+                    showMoveToFolderSheet = true
+                }
+            )
+
+    }
+    val all by drawerVm.allFolders.collectAsStateWithLifecycle()
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
     ModalDrawerSheet(
-        modifier = Modifier.width(300.dp)
+        modifier = Modifier.width(if (coastal) (screenW * .89f).coerceAtMost(397.dp) else 300.dp),
+        drawerShape = if (coastal) androidx.compose.foundation.shape.RoundedCornerShape(topEnd = 26.dp, bottomEnd = 26.dp)
+            else androidx.compose.material3.DrawerDefaults.shape,
+        drawerContainerColor = if (coastal) MaterialTheme.colorScheme.background else androidx.compose.material3.DrawerDefaults.modalContainerColor,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             // 侧边栏背景图（最底层）
@@ -202,7 +252,17 @@ fun ChatDrawerContent(
                 }
             }
 
-            Column(
+            if (coastal) TideDrawer(
+                settings, vm, current, folders, selectedFolderId, all,
+                choose = { id, showAll ->
+                    drawerVm.selectFolder(id, showAll)
+                    scope.launch { conversationListState.scrollToItem(0) }
+                },
+                newFolder = { showCreateFolderDialog = true }, rename = { folderToRename = it },
+                remove = { folderToDelete = it }, editName = { nicknameEditState.open(settings.displaySetting.userNickname) },
+                close = close, wide = wide, updates = settings.displaySetting.showUpdates && !isPlayStore,
+                list = conversationRows,
+            ) else Column(
                 modifier = Modifier.padding(LocalStyleTokens.current.drawerGutter),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -286,43 +346,7 @@ fun ChatDrawerContent(
                 onDelete = { folderToDelete = it },
             )
 
-            ConversationList(
-                current = current,
-                conversations = conversations,
-                conversationJobs = conversationJobs.keys,
-                listState = conversationListState,
-                drawerItemAlpha = settings.displaySetting.drawerItemAlpha,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                onClick = {
-                    navigateToChatPage(navController, it.id)
-                },
-                onRegenerateTitle = {
-                    vm.generateTitle(it, true)
-                },
-                onDelete = {
-                    vm.deleteConversation(it)
-                    // Refresh the conversation list to immediately remove the deleted item
-                    // This fixes the issue where deleted conversations sometimes remain visible
-                    // until manually clicked (issue #747)
-                    conversations.refresh()
-                    if (it.id == current.id) {
-                        navigateToChatPage(navController)
-                    }
-                },
-                onPin = {
-                    vm.updatePinnedStatus(it)
-                },
-                onMoveToAssistant = {
-                    conversationToMove = it
-                    showMoveToAssistantSheet = true
-                },
-                onMoveToFolder = {
-                    conversationToMoveFolder = it
-                    showMoveToFolderSheet = true
-                }
-            )
+            conversationRows()
 
             // 助手选择器
             AssistantPicker(

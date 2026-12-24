@@ -36,6 +36,13 @@ class Navigator(private val backStack: MutableList<NavKey>) {
         backStack.add(screen)
     }
 
+    /** 完成外观设置只退回原聊天；不重建 ChatVM，也不丢输入框草稿。 */
+    fun finishAppearance() {
+        val chat = backStack.indexOfLast { it is Screen.Chat }
+        if (chat < 0) return popBackStack()
+        while (backStack.lastIndex > chat) backStack.removeLastOrNull()
+    }
+
     fun popBackStack() {
         if (backStack.size > 1) backStack.removeLastOrNull()
     }

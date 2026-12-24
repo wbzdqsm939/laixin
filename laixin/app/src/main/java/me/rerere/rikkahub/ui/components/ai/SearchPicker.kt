@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.tide.*
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -74,7 +76,11 @@ fun SearchPickerButton(
     var showSearchPicker by remember { mutableStateOf(false) }
     val currentService = settings.searchServices.getOrNull(settings.searchServiceSelected)
 
-    ToggleSurface(
+    if (atSea) TideButton(Glyph.Globe, "联网搜索", 21.dp,
+        active = enableSearch || model?.tools?.contains(BuiltInTools.Search) == true,
+        hit = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp <= 334) 39.dp else 43.dp,
+    ) { showSearchPicker = true }
+    else ToggleSurface(
         modifier = modifier,
         checked = enableSearch || model?.tools?.contains(BuiltInTools.Search) == true,
         onClick = {

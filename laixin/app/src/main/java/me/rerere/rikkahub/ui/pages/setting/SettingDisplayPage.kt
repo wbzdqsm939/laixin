@@ -6,6 +6,9 @@
 
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.tide.*
+import androidx.compose.foundation.layout.Column
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,11 +35,12 @@ import me.rerere.rikkahub.utils.plus
 @Composable
 fun SettingDisplayPage() {
     val navController = LocalNavController.current
+    val coastal = atSea
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            if (atSea) TidePageTop("显示设置") else LargeFlexibleTopAppBar(
                 title = {
                     Text(stringResource(R.string.setting_display_page_title))
                 },
@@ -55,6 +59,9 @@ fun SettingDisplayPage() {
             contentPadding = contentPadding + PaddingValues(8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (coastal) item("tide_home") {
+                Column(Modifier.padding(horizontal = 12.dp)) { TideHomeOptions() }
+            }
             item {
                 CardGroup(
                     modifier = Modifier.padding(horizontal = 8.dp),

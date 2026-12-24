@@ -28,6 +28,7 @@ internal data class StyleTokens(
     val layeredInput: Boolean,
     val tonalNavigation: Boolean,
     val expressiveHeadings: Boolean,
+    val coastalLayout: Boolean = false,
 ) {
     val composerShape = RoundedCornerShape(inputCorner)
     val panelShape = RoundedCornerShape(groupCorner)
@@ -54,10 +55,20 @@ private val classic by lazy {
     )
 }
 
+private val coastal by lazy {
+    minimal.copy(
+        typography = me.rerere.rikkahub.ui.tide.tideTypography,
+        pageGutter = 19.dp, sectionGap = 12.dp, groupCorner = 19.dp,
+        chatGutter = 14.dp, messageGap = 26.dp, drawerGutter = 15.dp,
+        inputCorner = 23.dp, actionPanelGap = 8.dp, coastalLayout = true,
+    )
+}
+
 internal val UiStyle.tokens: StyleTokens
     get() = when (this) {
         UiStyle.MINIMAL -> minimal
         UiStyle.CLASSIC -> classic
+        UiStyle.TIDE -> coastal
     }
 
 internal val LocalStyleTokens = staticCompositionLocalOf { UiStyle.MINIMAL.tokens }

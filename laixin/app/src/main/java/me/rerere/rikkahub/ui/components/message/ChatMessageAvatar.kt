@@ -6,6 +6,9 @@
 
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.ui.tide.*
+
+import androidx.compose.ui.draw.clip
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -78,7 +81,8 @@ fun ChatMessageUserAvatar(
     modifier: Modifier = Modifier,
 ) {
     val settings = LocalSettings.current
-    if (message.role == MessageRole.USER && !message.parts.isEmptyUIMessage() && settings.displaySetting.showUserAvatar) {
+    if (message.role == MessageRole.USER && !message.parts.isEmptyUIMessage() &&
+        (if (atSea) LocalTideUser.current else settings.displaySetting.showUserAvatar)) {
         Row(
             modifier = modifier.padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -133,6 +137,29 @@ fun ChatMessageAssistantAvatar(
     val settings = LocalSettings.current
     val showIcon = settings.displaySetting.showModelIcon
     val useAssistantAvatar = assistant?.useAssistantAvatar == true
+    if (atSea && message.role == MessageRole.ASSISTANT) {
+        val display = settings.displaySetting
+        val name = assistant?.name?.takeIf { it.isNotBlank() } ?: model?.displayName ?: "来信"
+        Row(modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+            if (showIcon) Box(contentAlignment = Alignment.Center) {
+                if (useAssistantAvatar && assistant.avatar != Avatar.Dummy) {
+                    UIAvatar(name, assistant.avatar, Modifier.size(31.dp), loading = loading)
+                } else Image(androidx.compose.ui.res.painterResource(R.drawable.tide_surf), null,
+                    Modifier.size(31.dp).clip(androidx.compose.foundation.shape.CircleShape))
+                AvatarFrameOverlay(display.aiAvatarFramePath, display.aiAvatarFrameOffsetX,
+                    display.aiAvatarFrameOffsetY, display.aiAvatarFrameScale, 31f)
+            }
+            if (display.showModelName) {
+                Text(name, Modifier.weight(1f, fill = false), style = lettering(15f, 580, tracking = .45f),
+                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                val dt = message.createdAt.toJavaLocalDateTime()
+                Text(if (display.showDateBelowName) dt.toLocalString() else dt.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")),
+                    style = lettering(11.5f), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+        }
+        return
+    }
     if (message.role == MessageRole.ASSISTANT && (model != null || useAssistantAvatar)) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(12.dp),

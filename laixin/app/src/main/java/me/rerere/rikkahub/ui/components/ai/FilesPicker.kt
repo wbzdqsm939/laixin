@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.tide.*
+
 import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
@@ -101,6 +103,9 @@ internal fun FilesPicker(
     onPickVideo: () -> Unit,
     onPickAudio: () -> Unit,
     onPickFile: () -> Unit,
+    tideVoice: (() -> Unit)? = null,
+    tideCall: () -> Unit = {},
+    tideModel: (me.rerere.ai.provider.Model) -> Unit = {},
 ) {
     // settings 仍保留给 InjectionQuickConfigSheet -> ExtensionSelector 使用（它需要完整 Settings）
     val settings = LocalSettings.current
@@ -109,14 +114,35 @@ internal fun FilesPicker(
     val mcpServers = LocalMcpServers.current
     val provider = currentChatModel?.findProvider(providers = providers)
     var showAutoCompressDialog by remember { mutableStateOf(false) }
+    val tide = atSea
+    var advanced by remember { mutableStateOf(false) }
+    val navigate = LocalNavController.current
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(LocalStyleTokens.current.pageGutter),
+            .padding(horizontal = LocalStyleTokens.current.pageGutter, vertical = if (tide) 0.dp else LocalStyleTokens.current.pageGutter),
         verticalArrangement = Arrangement.spacedBy(LocalStyleTokens.current.actionPanelGap)
     ) {
+        if (tide) {
+            ToolsGrid(
+                { TideTool(Glyph.Image, "图片", action = onPickImage) },
+                { TideTool(Glyph.File, "文件", action = onPickFile) },
+                { if (tideVoice != null) TideTool(Glyph.Mic, "语音消息", action = tideVoice) else TakePicButton(onTakePic) },
+                { TideTool(Glyph.Wave, "语音通话", action = tideCall) },
+                { LongChatPanel(conversation, assistant, onUpdateAssistant, onDismiss, tile = true) },
+                { TideTool(Glyph.Dots, "工作模式", assistant.workModeEnabled) {
+                    onUpdateAssistant(assistant.copy(workModeEnabled = !assistant.workModeEnabled))
+                } },
+                { ModelSelector(modelId = assistant.chatModelId ?: settings.chatModelId,
+                    providers = settings.providers, type = me.rerere.ai.provider.ModelType.CHAT,
+                    anchor = { open -> TideTool(Glyph.Star, "模型", action = open) }, onSelect = tideModel) },
+                { TideTool(Glyph.Theme, "主题与美化") { onDismiss(); navigate.navigate(me.rerere.rikkahub.Screen.SettingDisplayTheme) } },
+            )
+            TideRow(Glyph.Plus, if (advanced) "收起其他工具" else "拍照、扩展与更多工具") { advanced = !advanced }
+        }
+        if (!tide || advanced) {
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -179,7 +205,7 @@ internal fun FilesPicker(
 
         PermissionPanel(assistant,onUpdateAssistant)
         ChatImagePanel(assistant, onUpdateAssistant, onDismiss)
-        LongChatPanel(conversation,assistant,onUpdateAssistant,onDismiss)
+        if (!tide) LongChatPanel(conversation,assistant,onUpdateAssistant,onDismiss)
         // 工作模式：用户自己也能在这里开/关，和 AI 申请走的是同一个字段
         ListItem(
             leadingContent = {
@@ -278,6 +304,7 @@ internal fun FilesPicker(
                     showAutoCompressDialog = true
                 },
         )
+        }
     }
 
     // Injection Bottom Sheet

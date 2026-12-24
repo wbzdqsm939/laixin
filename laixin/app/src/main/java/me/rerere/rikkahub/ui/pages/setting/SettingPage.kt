@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.tide.*
+
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.widget.Toast
@@ -107,7 +109,7 @@ private data class SettingsLink(
 @Composable
 private fun settingsSections() = linkedMapOf(
     "外观与聊天" to listOf(
-        SettingsLink("主题与美化", HugeIcons.Sun01, Screen.SettingDisplayTheme, "风格 配色 深浅色 暗黑 夜间 动态 经典 简约"),
+        SettingsLink("主题与美化", HugeIcons.Sun01, Screen.SettingDisplayTheme, "风格 配色 深浅色 暗黑 夜间 动态 经典 简约 潮汐 海景"),
         SettingsLink("消息显示", HugeIcons.Message01, Screen.SettingDisplayMessage, "思考链 推理 语言 英文 字体 气泡 头像"),
         SettingsLink(stringResource(R.string.setting_page_display_setting), HugeIcons.Settings03, Screen.SettingDisplay, "背景 插图 透明度 颜色 交互 通知 通用"),
     ),
@@ -190,7 +192,7 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
 
     Scaffold(
         topBar = {
-            TopAppBar(
+            if (tokens.coastalLayout) TidePageTop("设置") else TopAppBar(
                 title = { Text(text = stringResource(R.string.settings)) },
                 navigationIcon = { BackButton() },
                 colors = CustomColors.topBarColors,
@@ -204,7 +206,8 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             verticalArrangement = Arrangement.spacedBy(tokens.sectionGap),
         ) {
             item("search") {
-                TextField(
+                if (tokens.coastalLayout) TideSearch(query, "搜索设置") { query = it }
+                else TextField(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
@@ -233,7 +236,38 @@ fun SettingPage(vm: SettingVM = koinViewModel()) {
             }
             sections.forEach { (group, links) ->
                 item(key = group) {
-                    CardGroup(title = { Text(group) }) {
+                    if (tokens.coastalLayout) Column {
+                        if (group != sections.keys.first()) androidx.compose.material3.HorizontalDivider()
+                        Text(group, Modifier.padding(top = 14.dp, bottom = 4.dp), style = lettering(13f, 520, tracking = .8f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        links.forEach { link ->
+                            val icon = when (link.target) {
+                                Screen.SettingDisplayTheme -> Glyph.Theme
+                                Screen.SettingDisplayMessage -> Glyph.Bubble
+                                Screen.SettingDisplay -> Glyph.Phone
+                                Screen.Assistant -> Glyph.User
+                                Screen.SettingProvider -> Glyph.Dots
+                                Screen.SettingModels -> Glyph.Star
+                                Screen.WorkspaceEnvironment -> Glyph.File
+                                Screen.ArtifactLibrary -> Glyph.Book
+                                Screen.ScheduledTasks -> Glyph.Time
+                                Screen.Backup -> Glyph.Ink
+                                else -> null
+                            }
+                            val detail = if (link.target == Screen.SettingFiles) {
+                                val storage by produceState(-1 to 0L) { value = filesManager.countChatFiles() }
+                                if (storage.first < 0) stringResource(R.string.calculating) else stringResource(
+                                    R.string.setting_page_chat_storage_desc, storage.first, storage.second / 1048576.0)
+                            } else ""
+                            TideRow(icon, link.title, when (link.target) {
+                                Screen.SettingDisplayTheme -> UiStyle.fromId(settings.uiStyleId).label
+                                Screen.Assistant -> settings.assistants.firstOrNull { it.id == settings.assistantId }?.name.orEmpty()
+                                else -> ""
+                            }, detail = detail, leading = { Icon(link.icon, null, Modifier.size(21.dp), tint = MaterialTheme.colorScheme.primary) }) {
+                                navController.navigate(link.target)
+                            }
+                        }
+                    } else CardGroup(title = { Text(group) }) {
                         links.forEach { link ->
                             item(
                                 onClick = { navController.navigate(link.target) },

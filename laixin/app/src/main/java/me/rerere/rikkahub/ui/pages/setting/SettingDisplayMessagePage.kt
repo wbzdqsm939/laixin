@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.tide.*
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +60,9 @@ fun SettingDisplayMessagePage(vm: SettingVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     var displaySetting by remember(settings) { mutableStateOf(settings.displaySetting) }
     val context = LocalContext.current
+    val tide = atSea
+    var tideUser by me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceBoolean(SEA_USER, false)
+    var tideStats by me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceBoolean(SEA_STATS, false)
 
     fun updateDisplaySetting(setting: DisplaySetting) {
         displaySetting = setting
@@ -86,7 +91,7 @@ fun SettingDisplayMessagePage(vm: SettingVM = koinViewModel()) {
 
     Scaffold(
         topBar = {
-            LargeFlexibleTopAppBar(
+            if (tide) TidePageTop("消息显示") else LargeFlexibleTopAppBar(
                 title = { Text("消息显示") },
                 navigationIcon = { BackButton() },
                 scrollBehavior = scrollBehavior,
@@ -112,9 +117,9 @@ fun SettingDisplayMessagePage(vm: SettingVM = koinViewModel()) {
                         supportingContent = { Text(stringResource(R.string.setting_display_page_show_user_avatar_desc)) },
                         trailingContent = {
                             Switch(
-                                checked = displaySetting.showUserAvatar,
+                                checked = if (tide) tideUser else displaySetting.showUserAvatar,
                                 onCheckedChange = {
-                                    updateDisplaySetting(displaySetting.copy(showUserAvatar = it))
+                                    if (tide) tideUser = it else updateDisplaySetting(displaySetting.copy(showUserAvatar = it))
                                 }
                             )
                         },
@@ -172,9 +177,9 @@ fun SettingDisplayMessagePage(vm: SettingVM = koinViewModel()) {
                         supportingContent = { Text(stringResource(R.string.setting_display_page_show_token_usage_desc)) },
                         trailingContent = {
                             Switch(
-                                checked = displaySetting.showTokenUsage,
+                                checked = if (tide) tideStats else displaySetting.showTokenUsage,
                                 onCheckedChange = {
-                                    updateDisplaySetting(displaySetting.copy(showTokenUsage = it))
+                                    if (tide) tideStats = it else updateDisplaySetting(displaySetting.copy(showTokenUsage = it))
                                 }
                             )
                         },

@@ -5,6 +5,8 @@
  */
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.ui.tide.*
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -56,6 +58,8 @@ internal fun ReasoningBlock(
     generating: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val tide = atSea
+    if (tide && !LocalTideThoughts.current) return
     val prefs = LocalDisplaySettings.current
     val running = generating && reasoning.finishedAt == null
     val millis = reasoning.finishedAt?.let { (it - reasoning.createdAt).inWholeMilliseconds }
@@ -83,15 +87,18 @@ internal fun ReasoningBlock(
         } else if (english) "Collapsed" else "已收起"
         Row(
             modifier = Modifier.fillMaxWidth().semantics { stateDescription = stateText }
-                .clickable(role = Role.Button) { expanded = !expanded }.heightIn(min = 48.dp),
+                .clickable(role = Role.Button) { expanded = !expanded }.heightIn(min = if (tide) 40.dp else 48.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (tide) 9.dp else 4.dp),
         ) {
+            if (tide) androidx.compose.foundation.layout.Box(Modifier.padding(start = 2.dp).size(6.dp)
+                .background(color.copy(alpha = .8f), androidx.compose.foundation.shape.CircleShape))
             Text(
-                text = label, style = MaterialTheme.typography.bodyMedium, color = color,
+                text = label, style = if (tide) lettering(13f) else MaterialTheme.typography.bodyMedium, color = color,
                 modifier = Modifier.weight(1f, fill = false).shimmer(isLoading = running),
             )
-            Icon(HugeIcons.ArrowDown01, null, Modifier.size(17.dp).rotate(rotation), tint = color)
+            if (tide) TideIcon(Glyph.Down, 15.dp, color, modifier = Modifier.rotate(rotation))
+            else Icon(HugeIcons.ArrowDown01, null, Modifier.size(17.dp).rotate(rotation), tint = color)
         }
         AnimatedVisibility(visible = expanded) {
             val style = MaterialTheme.typography.bodyMedium
@@ -99,8 +106,9 @@ internal fun ReasoningBlock(
             SelectionContainer(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).drawBehind {
                     val x = 6.dp.toPx()
-                    drawCircle(color, 2.5.dp.toPx(), Offset(x, 10.dp.toPx()))
-                    if (size.height > 20.dp.toPx()) {
+                    if (tide) drawLine(color.copy(alpha = .4f), Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                    else drawCircle(color, 2.5.dp.toPx(), Offset(x, 10.dp.toPx()))
+                    if (!tide && size.height > 20.dp.toPx()) {
                         drawLine(color.copy(alpha = 0.40f), Offset(x, 19.dp.toPx()), Offset(x, size.height), 1.dp.toPx())
                     }
                 }.padding(start = 18.dp)

@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.ui.tide.*
+
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -79,6 +81,8 @@ fun ColumnScope.ChatMessageActionButtons(
     onOpenActionSheet: () -> Unit,
     onTranslate: ((UIMessage, Locale) -> Unit)? = null,
     onClearTranslation: (UIMessage) -> Unit = {},
+    favorite: Boolean = false,
+    toggleFavorite: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     var isPendingDelete by remember { mutableStateOf(false) }
@@ -92,7 +96,34 @@ fun ColumnScope.ChatMessageActionButtons(
         }
     }
 
-    FlowRow(
+    if (atSea) {
+        val c = MaterialTheme.colorScheme
+        val mine = message.role == MessageRole.USER
+        val small = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 350
+        val hit = if (small) 38.dp else 41.dp
+        FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), itemVerticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+            if (!mine) {
+                TideButton(Glyph.Copy, "复制", 18.dp, c.onSurfaceVariant, hit = hit) { context.copyMessageToClipboard(message) }
+                TideButton(Glyph.Retry, "重新生成", 18.dp, c.onSurfaceVariant, hit = hit, click = onRegenerate)
+                if (toggleFavorite != null) TideButton(Glyph.Mark, if (favorite) "取消珍藏" else "珍藏回复",
+                    18.dp, c.onSurfaceVariant, favorite, hit, click = toggleFavorite)
+            }
+            TideButton(Glyph.More, "消息操作", 19.dp, c.onSurfaceVariant, hit = hit, click = onOpenActionSheet)
+            if (node.messages.size > 1) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.End) {
+                    val index = node.selectIndex
+                    TideButton(Glyph.Back, "上一版", 15.dp, c.onSurfaceVariant, hit = 32.dp) {
+                        if (index > 0) onUpdate(node.copy(selectIndex = index - 1))
+                    }
+                    Text("${index + 1} / ${node.messages.size}", style = lettering(12f), color = c.secondary)
+                    TideButton(Glyph.Next, "下一版", 15.dp, c.onSurfaceVariant, hit = 32.dp) {
+                        if (index < node.messages.lastIndex) onUpdate(node.copy(selectIndex = index + 1))
+                    }
+                }
+            }
+        }
+    } else FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
@@ -241,8 +272,16 @@ fun ChatMessageActionsSheet(
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
     onWebViewPreview: () -> Unit,
+    onTideTranslate: ((UIMessage, Locale) -> Unit)? = null,
+    onTideClear: (UIMessage) -> Unit = {},
+    onTideRegenerate: (() -> Unit)? = null,
     onDismissRequest: () -> Unit
 ) {
+    if (atSea) {
+        TideMessageSheet(message, model, onDelete, onEdit, onShare, onFork, onSelectAndCopy, isFavorite,
+            onToggleFavorite, onWebViewPreview, onTideTranslate, onTideClear, onTideRegenerate, onDismissRequest)
+        return
+    }
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -464,4 +503,69 @@ fun ChatMessageActionsSheet(
             }
         }
     }
+}
+
+@Composable
+private fun TideMessageSheet(
+    message: UIMessage, model: Model?, delete: () -> Unit, edit: () -> Unit, share: () -> Unit,
+    fork: () -> Unit, select: () -> Unit, favorite: Boolean, toggle: (() -> Unit)?, web: () -> Unit,
+    translate: ((UIMessage, Locale) -> Unit)?, clear: (UIMessage) -> Unit,
+    regenerate: (() -> Unit)?, close: () -> Unit,
+) {
+    val ctx = LocalContext.current
+    val input = LocalTideInput.current
+    val display = LocalDisplaySettings.current
+    val tts = LocalTTSState.current
+    val speaking by tts.isSpeaking.collectAsState()
+    val available by tts.isAvailable.collectAsState()
+    var language by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    val text = remember(message) { message.parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }.trim() }
+    fun run(block: () -> Unit) { close(); block() }
+    fun insert(quote: Boolean) {
+        if (input == null || input.isEditing()) return
+        if (quote) input.quotation = text.take(320).dropLastWhile { it.isHighSurrogate() }
+        else input.appendText((if (input.isEmpty()) "" else "\n") + text)
+        close()
+    }
+    TideSheet("消息操作", close) {
+        TideRow(Glyph.Copy, "选取文字") { run(select) }
+        if (text.isNotBlank() && input != null && !input.isEditing()) {
+            TideRow(Glyph.Bubble, "引用回复") { insert(true) }
+            TideRow(Glyph.Pen, "填入草稿") { insert(false) }
+        }
+        if (toggle != null) TideRow(Glyph.Mark, if (favorite) "取消珍藏" else "珍藏") { run(toggle) }
+        if (message.role == MessageRole.ASSISTANT) {
+            TideRow(Glyph.Wave, if (speaking) "停止朗读" else "朗读") {
+                if (!available) android.widget.Toast.makeText(ctx, "请先配置朗读服务", 0).show()
+                else run {
+                    if (speaking) tts.stop() else {
+                        val all = message.toText()
+                        tts.speak(if (display.ttsOnlyReadQuoted) all.extractQuotedContentAsText() ?: all else all)
+                    }
+                }
+            }
+            if (translate != null) TideRow(Glyph.Globe, "翻译") { language = true }
+        } else if (regenerate != null) {
+            TideRow(Glyph.Retry, "重新生成") { confirm = true }
+        }
+        TideRow(Glyph.Pen, "编辑") { run(edit) }
+        TideRow(Glyph.Send, "分享") { run(share) }
+        TideRow(Glyph.Dots, "创建分支") { run(fork) }
+        if (text.isNotBlank()) TideRow(Glyph.File, "网页预览") { run(web) }
+        TideRow(Glyph.Close, "删除") { run(delete) }
+        Text(message.createdAt.toJavaLocalDateTime().toLocalString() + (model?.let { " · ${it.displayName}" } ?: ""),
+            style = lettering(12f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        androidx.compose.runtime.CompositionLocalProvider(LocalTideStats provides true) {
+            ChatMessageNerdLine(message)
+        }
+    }
+    if (language && translate != null) LanguageSelectionDialog(
+        onLanguageSelected = { locale -> run { translate(message, locale) } },
+        onClearTranslation = { run { clear(message) } }, onDismissRequest = { language = false },
+    )
+    RikkaConfirmDialog(show = confirm, title = stringResource(R.string.regenerate),
+        confirmText = stringResource(R.string.confirm), dismissText = stringResource(R.string.cancel),
+        onConfirm = { run { regenerate?.invoke() } }, onDismiss = { confirm = false },
+        text = { Text(stringResource(R.string.regenerate_confirm_message)) })
 }

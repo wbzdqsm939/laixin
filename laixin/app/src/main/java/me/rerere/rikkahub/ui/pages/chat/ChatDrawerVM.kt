@@ -59,12 +59,18 @@ class ChatDrawerVM(
         .flatMapLatest { folderRepo.getFoldersOfAssistant(it) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    private val _allFolders = MutableStateFlow(true)
+    val allFolders = _allFolders.asStateFlow()
     val conversations: Flow<PagingData<ConversationListItem>> =
-        combine(assistantIdFlow, _selectedFolderId) { assistantId, folderId ->
-            assistantId to folderId
-        }
-            .flatMapLatest { (assistantId, folderId) ->
-                if (folderId == null) {
+        combine(assistantIdFlow, _selectedFolderId, _allFolders,
+            settingsStore.settingsFlow.map { it.uiStyleId == me.rerere.rikkahub.ui.theme.UiStyle.TIDE.id }.distinctUntilChanged()
+        ) { assistantId, folderId, all, coastal ->
+            Triple(assistantId, folderId, coastal && all)
+        }.distinctUntilChanged()
+            .flatMapLatest { (assistantId, folderId, all) ->
+                if (all) {
+                    conversationRepo.getConversationsOfAssistantPaging(assistantId)
+                } else if (folderId == null) {
                     conversationRepo.getUnfiledConversationsOfAssistantPaging(assistantId)
                 } else {
                     conversationRepo.getConversationsOfFolderPaging(folderId)
@@ -133,6 +139,7 @@ class ChatDrawerVM(
         // 避免继续显示上一个助手文件夹内的会话（文件夹是助手内分组）
         viewModelScope.launch {
             assistantIdFlow.collect {
+                _allFolders.value = true
                 _selectedFolderId.value = null
             }
         }
@@ -143,7 +150,8 @@ class ChatDrawerVM(
         savedStateHandle["scrollOffset"] = offset
     }
 
-    fun selectFolder(folderId: Uuid?) {
+    fun selectFolder(folderId: Uuid?, all: Boolean = false) {
+        _allFolders.value = all
         _selectedFolderId.value = folderId
     }
 

@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.tide.*
+import me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceBoolean
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
@@ -137,7 +139,10 @@ fun ChatPage(
     val inputState = vm.inputState
 
     // 初始化输入状态（处理传入的 files 和 text 参数）
+    val tideInput = atSea
     LaunchedEffect(files, text, workTicket) {
+        if (!vm.beginInput()) return@LaunchedEffect
+        if (tideInput && text == null && files.isEmpty() && workTicket == null && !autoStartVoice) vm.restoreTideDraft()
         if (files.isNotEmpty()) {
             val localFiles = filesManager.createChatFilesByContents(files)
             val contentTypes = files.mapNotNull { file ->
@@ -196,7 +201,8 @@ fun ChatPage(
                         navController = navController,
                         current = conversation,
                         vm = vm,
-                        settings = setting
+                        settings = setting,
+                        wide = true,
                     )
                 }
             ) {
@@ -229,7 +235,8 @@ fun ChatPage(
                         navController = navController,
                         current = conversation,
                         vm = vm,
-                        settings = setting
+                        settings = setting,
+                        close = { scope.launch { drawerState.close() } },
                     )
                 }
             ) {
@@ -283,6 +290,20 @@ private fun ChatPageContent(
     val toaster = LocalToaster.current
     var previewMode by rememberSaveable { mutableStateOf(false) }
     val hazeState = rememberHazeState()
+    val coastal = atSea
+    val home = coastal && vm.conversationReady && !setting.init && conversation.messageNodes.isEmpty() &&
+        errors.isEmpty() && loadingJob == null && !previewMode
+    var tidePreview by androidx.compose.runtime.remember { mutableStateOf(false) }
+    val showThoughts = !coastal || rememberSharedPreferenceBoolean(SEA_THOUGHTS, true).value
+    val showUser = coastal && rememberSharedPreferenceBoolean(SEA_USER, false).value
+    val showStats = coastal && rememberSharedPreferenceBoolean(SEA_STATS, false).value
+    val voiceCall: () -> Unit = {
+        val activeId = VoiceCallService.activeConversationId.value
+        if (activeId == null || activeId == conversation.id.toString()) {
+            navController.navigate(Screen.VoiceCall(conversation.id.toString()))
+        } else toaster.show("当前有通话进行中，请先挂断", type = ToastType.Warning)
+    }
+    if (tidePreview) TidePreview { tidePreview = false }
 
     TTSAutoPlay(vm = vm, setting = setting, conversation = conversation)
 
@@ -293,7 +314,7 @@ private fun ChatPageContent(
         AssistantBackground(setting = setting)
         Scaffold(
             topBar = {
-                TopBar(
+                if (!home) TopBar(
                     settings = setting,
                     conversation = conversation,
                     bigScreen = bigScreen,
@@ -308,25 +329,13 @@ private fun ChatPageContent(
                     onUpdateTitle = {
                         vm.updateTitle(it)
                     },
-                    onVoiceCall = {
-                        val activeId = VoiceCallService.activeConversationId.value
-                        when {
-                            activeId == null -> navController.navigate(
-                                Screen.VoiceCall(conversation.id.toString())
-                            )
-                            activeId == conversation.id.toString() -> navController.navigate(
-                                Screen.VoiceCall(conversation.id.toString())
-                            )
-                            else -> {
-                                toaster.show("当前有通话进行中，请先挂断", type = ToastType.Warning)
-                            }
-                        }
-                    },
+                    onVoiceCall = voiceCall,
                 )
             },
             bottomBar = {
                 ChatInput(
                     state = inputState,
+                    onVoiceCall = voiceCall,
                     loading = loadingJob != null,
                     settings = setting,
                     conversation = conversation,
@@ -424,6 +433,12 @@ private fun ChatPageContent(
             },
             containerColor = Color.Transparent,
         ) { innerPadding ->
+            if (!home) androidx.compose.runtime.CompositionLocalProvider(
+                LocalTideInput provides if (coastal) inputState else null,
+                LocalTideThoughts provides showThoughts,
+                LocalTideUser provides showUser,
+                LocalTideStats provides showStats,
+            ) {
             ChatList(
                 innerPadding = innerPadding,
                 conversation = conversation,
@@ -501,6 +516,23 @@ private fun ChatPageContent(
                 },
             )
 
+            }
+            if (coastal) TideHome(
+                visible = home, padding = innerPadding, settings = setting, wide = bigScreen,
+                menu = {
+                    if (bigScreen) navController.navigate(Screen.History)
+                    else scope.launch { drawerState.open() }
+                },
+                preview = { tidePreview = true },
+            ) {
+                if (setting.getAssistantById(conversation.assistantId)?.allowConversationSystemPrompt == true) {
+                    ConversationSystemPromptButton(conversation.customSystemPrompt) { prompt ->
+                        vm.updateConversation(conversation.copy(customSystemPrompt = prompt))
+                        vm.saveConversationAsync()
+                    }
+                }
+            }
+
             // 工作模式授权：独立弹窗，不依赖「工具待批准」那张小卡片，
             // 所以设置里的「自动批准所有工具」也跳不过它。
             WorkModeConsentDialog(
@@ -539,7 +571,10 @@ private fun TopBar(
         onUpdateTitle(it)
     }
 
-    TopAppBar(
+    if (atSea) TideChatBar(settings, conversation, bigScreen, previewMode,
+        drawer = { scope.launch { drawerState.open() } }, rename = { titleState.open(conversation.title) },
+        call = onVoiceCall, options = onClickMenu, fresh = onNewChat)
+    else TopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
         navigationIcon = {
             if (!bigScreen) {

@@ -1,5 +1,7 @@
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.tide.*
+
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -15,9 +17,10 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.service.LongChat
 
 @Composable
-internal fun LongChatPanel(c:Conversation,a:Assistant,update:(Assistant)->Unit,dismiss:()->Unit) {
+internal fun LongChatPanel(c:Conversation,a:Assistant,update:(Assistant)->Unit,dismiss:()->Unit, tile: Boolean = false) {
     var show by remember(c.id){mutableStateOf(false)}
-    ListItem(headlineContent={Text("长久会话")},supportingContent={Text("${c.messageNodes.size} 条消息 · 时间线、珍藏与记忆")},modifier=Modifier.clickable {show=true})
+    if (tile) TideTool(Glyph.Time, "长久会话") { show = true }
+    else ListItem(headlineContent={Text("长久会话")},supportingContent={Text("${c.messageNodes.size} 条消息 · 时间线、珍藏与记忆")},modifier=Modifier.clickable {show=true})
     if(!show) return
     val context=LocalContext.current
     val id=c.id.toString()

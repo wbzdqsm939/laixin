@@ -17,12 +17,15 @@ import kotlin.uuid.Uuid
 
 class ChatInputState {
     val textContent = TextFieldState()
+    // 引用是尚未发送的输入内容；跨风格仍可看到和取消。编辑既有消息不带入它。
+    var quotation by mutableStateOf<String?>(null)
     var messageContent by mutableStateOf(listOf<UIMessagePart>())
     var editingMessage by mutableStateOf<Uuid?>(null)
     private var editingParts: List<UIMessagePart>? = null
     private var editingAttachmentUrls: Set<String> = emptySet()
 
     fun clearInput() {
+        quotation = null
         textContent.setTextAndPlaceCursorAtEnd("")
         messageContent = emptyList()
         editingMessage = null
@@ -41,6 +44,7 @@ class ChatInputState {
     }
 
     fun setContents(contents: List<UIMessagePart>) {
+        quotation = null
         val lastTextIndex = contents.indexOfLast { it is UIMessagePart.Text }
         val text = if (lastTextIndex >= 0) {
             (contents[lastTextIndex] as UIMessagePart.Text).text
@@ -86,7 +90,8 @@ class ChatInputState {
             }
             return if (text.isBlank()) messageContent else listOf(UIMessagePart.Text(text)) + messageContent
         }
-        return listOf(UIMessagePart.Text(text)) + messageContent
+        val body = quotation?.let { "「$it」\n$text" } ?: text
+        return listOf(UIMessagePart.Text(body)) + messageContent
     }
 
     fun isEmpty(): Boolean {

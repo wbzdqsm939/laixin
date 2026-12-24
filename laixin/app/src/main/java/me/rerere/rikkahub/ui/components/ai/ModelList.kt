@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.tide.*
+
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -106,13 +108,15 @@ fun ModelSelector(
     modifier: Modifier = Modifier,
     onlyIcon: Boolean = false,
     allowClear: Boolean = false,
+    anchor: (@Composable (() -> Unit) -> Unit)? = null,
     onSelect: (Model) -> Unit
 ) {
     var popup by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val model = providers.findModelById(modelId ?: Uuid.random())
 
-    if (!onlyIcon) {
+    if (anchor != null) anchor { popup = true }
+    else if (!onlyIcon) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
         ) {

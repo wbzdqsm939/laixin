@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.tide.*
+
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Folder01
 import me.rerere.hugeicons.stroke.Forward02
@@ -112,7 +114,7 @@ fun ColumnScope.ConversationList(
     LazyColumn(
         state = listState,
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (atSea) 0.dp else 8.dp),
     ) {
         if (conversations.itemCount == 0) {
             item {
@@ -189,6 +191,11 @@ private fun DateHeaderItem(
     drawerItemAlpha: Float = 1f,
     modifier: Modifier = Modifier
 ) {
+    if (atSea) {
+        Text(label, modifier.fillMaxWidth().padding(start = 4.dp, top = 13.dp, bottom = 4.dp),
+            style = lettering(12.4f, tracking = .6f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -248,7 +255,8 @@ private fun ConversationItem(
     onClick: (Conversation) -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val backgroundColor = if (selected) {
+    val coastal = atSea
+    val backgroundColor = if (coastal && selected) MaterialTheme.colorScheme.secondaryContainer else if (selected) {
         MaterialTheme.colorScheme.surfaceColorAtElevation(8.dp).copy(alpha = drawerItemAlpha)
     } else {
         Color.Transparent
@@ -258,7 +266,7 @@ private fun ConversationItem(
     }
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(50f))
+            .clip(if (coastal) RoundedCornerShape(13.dp) else RoundedCornerShape(50f))
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
@@ -269,7 +277,11 @@ private fun ConversationItem(
             )
             .background(backgroundColor),
     ) {
-        Row(
+        if (coastal) {
+            TideHistoryRow(conversation, drawerSnippet(conversation), drawer = true, selected = selected, loading = loading)
+            if (!selected) androidx.compose.material3.HorizontalDivider(Modifier.align(Alignment.BottomCenter).padding(start = 50.dp),
+                thickness = .7.dp)
+        } else Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 6.dp),
@@ -302,7 +314,8 @@ private fun ConversationItem(
                         }
                 )
             }
-            DropdownMenu(
+        }
+        DropdownMenu(
                 expanded = showDropdownMenu,
                 onDismissRequest = { showDropdownMenu = false },
             ) {
@@ -376,6 +389,5 @@ private fun ConversationItem(
                     }
                 )
             }
-        }
     }
 }

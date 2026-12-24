@@ -38,6 +38,10 @@ class SettingVM(
         viewModelScope.launch { settingsStore.update { it.copy(uiStyleId = style.id) } }
     }
 
+    fun updateDisplay(change: (me.rerere.rikkahub.data.datastore.DisplaySetting) -> me.rerere.rikkahub.data.datastore.DisplaySetting) {
+        viewModelScope.launch { settingsStore.update { it.copy(displaySetting = change(it.displaySetting)) } }
+    }
+
     fun selectPalette(id: String) {
         viewModelScope.launch { settingsStore.update { it.copy(themeId = id, dynamicColor = false) } }
     }

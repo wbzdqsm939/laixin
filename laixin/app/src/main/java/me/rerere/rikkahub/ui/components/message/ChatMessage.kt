@@ -5,6 +5,8 @@
  */
 
 package me.rerere.rikkahub.ui.components.message
+
+import me.rerere.rikkahub.ui.tide.*
  
 import android.content.Intent
 import android.media.MediaPlayer
@@ -148,12 +150,15 @@ fun ChatMessage(
 ) {
     val message = node.messages[node.selectIndex]
     val settings = LocalDisplaySettings.current
-    val textStyle = LocalTextStyle.current.copy(
-        fontSize = LocalTextStyle.current.fontSize * settings.fontSizeRatio,
+    val coastal = atSea
+    val mine = message.role == MessageRole.USER
+    val tideText = if (coastal) lettering(16f, height = if (mine) 27.84f else 30.24f, tracking = .192f) else LocalTextStyle.current
+    val textStyle = tideText.copy(
+        fontSize = tideText.fontSize * settings.fontSizeRatio,
         color = settings.chatTextColor?.let { it.toComposeColor() } ?: Color.Unspecified,
-        lineHeight = LocalTextStyle.current.lineHeight * settings.fontSizeRatio,
+        lineHeight = tideText.lineHeight * settings.fontSizeRatio,
         fontFamily = when (settings.chatFontFamily) {
-            ChatFontFamily.DEFAULT -> FontFamily.Default
+            ChatFontFamily.DEFAULT -> if (coastal) tideSans else FontFamily.Default
             ChatFontFamily.SERIF -> FontFamily.Serif
             ChatFontFamily.MONOSPACE -> FontFamily.Monospace
             ChatFontFamily.CUSTOM -> {
@@ -183,7 +188,7 @@ fun ChatMessage(
         horizontalAlignment = if (message.role == MessageRole.USER) Alignment.End else Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        if (!message.parts.isEmptyUIMessage()) {
+        if (!message.parts.isEmptyUIMessage() && (!coastal || !mine || LocalTideUser.current)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth(),
@@ -197,7 +202,7 @@ fun ChatMessage(
                     loading = loading,
                     modifier = Modifier.weight(1f)
                 )
-                ChatMessageUserAvatar(
+                if (!coastal || mine) ChatMessageUserAvatar(
                     message = message,
                     avatar = settings.userAvatar,
                     nickname = settings.userNickname,
@@ -219,7 +224,11 @@ fun ChatMessage(
                     workOrigin = workOrigin,
                     onToolApproval = onToolApproval,
                     onToolAnswer = onToolAnswer,
-                    onUserMessageClick = if (message.role == MessageRole.USER) onEdit else null,
+                    onUserMessageClick = when {
+                        !mine -> null
+                        coastal -> ({ if (!loading) showActionsSheet = true })
+                        else -> onEdit
+                    },
                 )
             }
  
@@ -238,7 +247,8 @@ fun ChatMessage(
         }
  
         AnimatedVisibility(
-            visible = showActions,
+            visible = showActions && (!coastal || !mine || node.messages.size > 1 ||
+                message.parts.none { it is UIMessagePart.Text && it.text.isNotBlank() }),
             enter = slideInVertically { it / 2 } + fadeIn(),
             exit = slideOutVertically { it / 2 } + fadeOut()
         ) {
@@ -254,13 +264,14 @@ fun ChatMessage(
                         showActionsSheet = true
                     },
                     onTranslate = onTranslate,
-                    onClearTranslation = onClearTranslation
+                    onClearTranslation = onClearTranslation,
+                    favorite = isFavorite, toggleFavorite = onToggleFavorite,
                 )
             }
         }
  
         ProvideTextStyle(textStyle) {
-            ChatMessageNerdLine(message = message)
+            if (!coastal || LocalTideStats.current) ChatMessageNerdLine(message = message)
         }
     }
     if (showActionsSheet) {
@@ -276,6 +287,8 @@ fun ChatMessage(
             },
             isFavorite = isFavorite,
             onToggleFavorite = onToggleFavorite,
+            onTideTranslate = onTranslate, onTideClear = onClearTranslation,
+            onTideRegenerate = onRegenerate,
             onWebViewPreview = {
                 val textContent = message.parts
                     .filterIsInstance<UIMessagePart.Text>()
@@ -746,6 +759,19 @@ internal fun BubbleSurface(
     content: @Composable () -> Unit,
 ) {
     val hasImage = imagePath.isNotBlank() && java.io.File(imagePath).exists()
+    if (atSea && onClick != null) {
+        val corner = if (cornerRadius == 16.dp) 21.dp else cornerRadius
+        val shape = RoundedCornerShape(corner, corner, corner.coerceAtMost(6.dp), corner)
+        Box(modifier = Modifier.widthIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp -
+            (if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp <= 365) 36.dp else 44.dp))
+            .coerceAtLeast(100.dp) * .86f).clip(shape).clickable(onClick = onClick)) {
+            if (hasImage) AsyncImage(model = imagePath, contentDescription = null,
+                contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+            if (!hasImage || overlayEnabled) Box(Modifier.matchParentSize().background(color.copy(alpha = bubbleAlpha)))
+            Column(Modifier.padding(start = 15.dp, end = 15.dp, top = 11.dp, bottom = 12.dp)) { content() }
+        }
+        return
+    }
     if (hasImage) {
         Box(
             modifier = Modifier

@@ -8,6 +8,7 @@ package me.rerere.rikkahub.ui.theme
 enum class UiStyle(val id: String, val label: String, val description: String) {
     MINIMAL("minimal", "简约", "轻盈留白，平整的输入框和列表"),
     CLASSIC("classic", "经典", "圆润分组，层次分明的输入框"),
+    TIDE("tide", "潮汐", "新对话看海，聊天时专心读字"),
     ;
 
     companion object {

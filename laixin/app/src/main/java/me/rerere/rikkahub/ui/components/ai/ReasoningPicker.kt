@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.components.ai
 
+import me.rerere.rikkahub.ui.tide.*
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -71,7 +73,11 @@ fun ReasoningButton(
         )
     }
 
-    ToggleSurface(
+    if (atSea && onlyIcon) TideButton(Glyph.Thought, "思考深度", 21.dp,
+        active = reasoningLevel.isEnabled && reasoningLevel != ReasoningLevel.AUTO,
+        hit = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp <= 334) 39.dp else 43.dp,
+    ) { showPicker = true }
+    else ToggleSurface(
         checked = reasoningLevel.isEnabled,
         onClick = { showPicker = true },
         modifier = modifier,

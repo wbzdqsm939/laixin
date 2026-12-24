@@ -5,6 +5,8 @@
  */
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.tide.*
+
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -66,6 +68,10 @@ fun SettingDisplayThemePage(vm: SettingVM = koinViewModel()) {
     val nav = LocalNavController.current
     val style = UiStyle.fromId(settings.uiStyleId)
     val tokens = LocalStyleTokens.current
+    if (style == UiStyle.TIDE) {
+        TideAppearance(settings, vm)
+        return
+    }
     val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val modeNames = mapOf(
         ColorMode.SYSTEM to stringResource(R.string.setting_page_color_mode_system),
@@ -162,7 +168,7 @@ private fun StyleCard(style: UiStyle, selected: Boolean, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(
+        if (style == UiStyle.TIDE) TideMiniature(style) else Column(
             modifier = Modifier.size(64.dp, 72.dp).clip(RoundedCornerShape(10.dp))
                 .background(colors.surfaceContainerHigh).padding(7.dp),
             verticalArrangement = Arrangement.SpaceBetween,

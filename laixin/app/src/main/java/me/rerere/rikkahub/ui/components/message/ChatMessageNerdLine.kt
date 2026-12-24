@@ -53,7 +53,9 @@ fun ChatMessageNerdLine(
                 modifier = modifier.padding(horizontal = 4.dp),
             ) {
                 val usage = message.usage
-                if (settings.showTokenUsage && usage != null) {
+                val allowed = if (me.rerere.rikkahub.ui.tide.atSea) me.rerere.rikkahub.ui.tide.LocalTideStats.current
+                    else settings.showTokenUsage
+                if (allowed && usage != null) {
                     // Input tokens
                     StatsItem(
                         icon = {

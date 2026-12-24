@@ -6,6 +6,8 @@
 
 package me.rerere.rikkahub.ui.theme
 
+import me.rerere.rikkahub.ui.tide.*
+
 import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.LocalOverscrollFactory
@@ -63,6 +65,8 @@ fun RikkahubTheme(
     val useDynamic = settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val tokens = uiStyle.tokens
     val colorScheme = when {
+        tokens.coastalLayout && !useDynamic && settings.themeId == NEUTRAL_PALETTE ->
+            tidePalettes.first().getColorScheme(darkTheme)
         useDynamic -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)

@@ -439,6 +439,16 @@ class SettingsStore(
         .distinctUntilChanged()
         .toMutableStateFlow(scope, Settings.dummy())
 
+    /** 同意须知是独立的持久化操作。不要在 edit 成功前把内存状态改为已同意。 */
+    internal suspend fun acceptFirstLetterTerms() {
+        dataStore.edit { preferences ->
+            if (preferences[DISCLAIMER_ACCEPTED] != true) {
+                preferences[DISCLAIMER_ACCEPTED_AT] = (System.currentTimeMillis() / 1000).toInt()
+                preferences[DISCLAIMER_ACCEPTED] = true
+            }
+        }
+    }
+
     suspend fun update(settings: Settings) {
         if(settings.init) {
             Log.w(TAG, "Cannot update dummy settings")

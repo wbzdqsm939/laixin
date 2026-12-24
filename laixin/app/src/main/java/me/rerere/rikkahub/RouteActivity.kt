@@ -72,6 +72,8 @@ import com.dokar.sonner.Toaster
 import com.dokar.sonner.rememberToasterState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import me.rerere.highlight.Highlighter
@@ -117,7 +119,6 @@ import me.rerere.rikkahub.ui.pages.backup.BackupPage
 import me.rerere.rikkahub.ui.pages.chat.ChatPage
 import me.rerere.rikkahub.ui.pages.debug.DebugPage
 import me.rerere.rikkahub.ui.pages.developer.DeveloperPage
-import me.rerere.rikkahub.ui.pages.disclaimer.DisclaimerPage
 import me.rerere.rikkahub.ui.pages.disclaimer.LegalPage
 import me.rerere.rikkahub.ui.pages.extensions.ExtensionsPage
 import me.rerere.rikkahub.ui.pages.extensions.ExternalMemoriesPage
@@ -330,77 +331,74 @@ class RouteActivity : ComponentActivity() {
     fun AppRoutes() {
         val toastState = rememberToasterState()
         val settings by settingsStore.settingsFlow.collectAsStateWithLifecycle()
-        LaunchedEffect(settings.init, settings.keepAliveEnabled) {
-            if (!settings.init) {
-                if (settings.keepAliveEnabled && KeepAliveService.canNotify(this@RouteActivity)) {
-                    KeepAliveService.start(this@RouteActivity)
-                } else if (!settings.keepAliveEnabled && KeepAliveService.isRunning(this@RouteActivity)) {
-                    KeepAliveService.stop(this@RouteActivity)
-                }
-            }
-        }
-        val scope = rememberCoroutineScope()
-        val tts = rememberCustomTtsState()
-
-        // 等待真实设置，不能把启动时的临时默认值当作首次使用。
         if (settings.init) return
+        val scope = rememberCoroutineScope()
         val letterStore = remember { FirstLetterStore(this@RouteActivity) }
-        if (!settings.disclaimerAccepted) {
-            var accepting by remember { mutableStateOf(false) }
-            DisclaimerPage(
-                onAccept = {
-                    if (!accepting) {
-                        accepting = true
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    letterStore.beginIfNew(settings.disclaimerAcceptedAt)
-                                }
-                                settingsStore.update {
-                                    it.copy(
-                                        disclaimerAccepted = true,
-                                        disclaimerAcceptedAt = (System.currentTimeMillis() / 1000).toInt()
-                                    )
-                                }
-                            } finally {
-                                accepting = false
-                            }
-                        }
-                    }
-                },
-                onDecline = { finish() }
-            )
-            return
-        }
-
-        // 旧用户直接进入原路由。不提前消费分享、通知或创建聊天导航栈。
-        var letterPending by remember { mutableStateOf<Boolean?>(null) }
-        if (letterPending != false) {
-            // 从另一个分享窗口返回时也识别已完成状态，不重新创建进行中的信封。
+        // 同意记录与完成偏好是两个独立的门槛。2.5.11 已同意但卡在信纸中的用户仍能继续。
+        var pending by remember { mutableStateOf<Boolean?>(null) }
+        if (!settings.disclaimerAccepted || pending != false) {
             val lifecycleState by me.rerere.rikkahub.ui.hooks.rememberAppLifecycleState()
-            LaunchedEffect(letterStore, lifecycleState) {
-                if (letterPending == null || lifecycleState == androidx.lifecycle.Lifecycle.State.RESUMED) {
-                    val pending = withContext(Dispatchers.IO) { letterStore.shouldShow() }
-                    if (letterPending != false) letterPending = pending
+            LaunchedEffect(letterStore, lifecycleState, settings.disclaimerAccepted) {
+                if (pending == null || lifecycleState == androidx.lifecycle.Lifecycle.State.RESUMED) {
+                    val accepted = settings.disclaimerAccepted
+                    val required = withContext(Dispatchers.IO) { letterStore.needsLetter(accepted) }
+                    if (pending != false || !accepted) pending = required
                 }
             }
-            if (letterPending == true) {
+            if (pending == true || !settings.disclaimerAccepted) {
                 var saving by remember { mutableStateOf(false) }
-                FirstLetterScreen { selection ->
-                    if (!saving) {
-                        saving = true
-                        scope.launch {
-                            val saved = withContext(Dispatchers.IO) { letterStore.finish(selection) }
-                            if (!saved) {
-                                Toast.makeText(this@RouteActivity, "偏好未能保存，下次可能会再次收到这封信。", Toast.LENGTH_LONG).show()
+                FirstLetterScreen(
+                    accepted = settings.disclaimerAccepted,
+                    onDecline = { if (!saving && !settingsStore.settingsFlow.value.disclaimerAccepted) finish() },
+                    onAccept = { reply ->
+                        if (!saving && !isFinishing) {
+                            saving = true
+                            scope.launch {
+                                val ok = try {
+                                    if (!settingsStore.settingsFlow.value.disclaimerAccepted) {
+                                        // 先落盘待收信，避免协议已保存而偏好页被短路。
+                                        check(withContext(Dispatchers.IO) { letterStore.beginIfNew(0) })
+                                        settingsStore.acceptFirstLetterTerms()
+                                        settingsStore.settingsFlow.first { !it.init && it.disclaimerAccepted }
+                                    }
+                                    true
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    Toast.makeText(this@RouteActivity, "未能保存同意记录，请重试。", Toast.LENGTH_LONG).show()
+                                    false
+                                } finally {
+                                    saving = false
+                                }
+                                reply(ok)
                             }
-                            letterPending = false
+                        } else reply(false)
+                    },
+                    onFinish = { selection ->
+                        val accepted = settingsStore.settingsFlow.value.disclaimerAccepted
+                        if (accepted && !saving && !isFinishing) {
+                            saving = true
+                            scope.launch {
+                                val saved = withContext(Dispatchers.IO) { letterStore.finish(selection, accepted) }
+                                if (!saved) {
+                                    Toast.makeText(this@RouteActivity, "偏好未能保存，下次可能会再次收到这封信。", Toast.LENGTH_LONG).show()
+                                }
+                                pending = false
+                            }
                         }
-                    }
-                }
+                    },
+                )
             }
             return
         }
+        LaunchedEffect(settings.keepAliveEnabled) {
+            if (settings.keepAliveEnabled && KeepAliveService.canNotify(this@RouteActivity)) {
+                KeepAliveService.start(this@RouteActivity)
+            } else if (!settings.keepAliveEnabled && KeepAliveService.isRunning(this@RouteActivity)) {
+                KeepAliveService.stop(this@RouteActivity)
+            }
+        }
+        val tts = rememberCustomTtsState()
         val asr = rememberCustomAsrState()
         val eventBus = koinInject<AppEventBus>()
         val migrationState by DatabaseMigrationTracker.state.collectAsStateWithLifecycle()

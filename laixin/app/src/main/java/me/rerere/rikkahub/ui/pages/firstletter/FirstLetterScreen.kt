@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -40,22 +41,42 @@ import java.io.ByteArrayInputStream
 private const val LETTER_URL = "file:///android_asset/first_letter/index.html"
 private const val BRIDGE = "LaixinNative"
 
-/** 仅在已同意协议、仍待收信的分支创建 WebView。不可用时仍可离线读信、选择或跳过。 */
+/** 同意回执来自原生持久化，不是网页点击事件本身。 */
+internal typealias AcceptLetter = ((Boolean) -> Unit) -> Unit
+
 @Composable
-internal fun FirstLetterScreen(onFinish: (List<LetterInterest>) -> Unit) {
-    var plain by remember { mutableStateOf(false) }
+internal fun FirstLetterScreen(
+    accepted: Boolean,
+    onAccept: AcceptLetter,
+    onDecline: () -> Unit,
+    onFinish: (List<LetterInterest>) -> Unit,
+) {
+    val context = LocalContext.current
+    val pages = remember(context) { firstLetterPages(context) }
+    var directPage by remember { mutableStateOf<Int?>(null) }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
-        if (plain) {
-            PlainLetter(onFinish)
+        val page = directPage
+        if (page != null) {
+            PlainLetter(pages, page, accepted, onAccept, onDecline, onFinish)
         } else {
-            LetterAnimation(onFinish, onPlain = { plain = true })
+            LetterAnimation(pages, accepted, onAccept, onDecline, onFinish, onPlain = { directPage = it })
         }
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun LetterAnimation(onFinish: (List<LetterInterest>) -> Unit, onPlain: () -> Unit) {
+private fun LetterAnimation(
+    pages: List<FirstLetterPage>,
+    accepted: Boolean,
+    onAccept: AcceptLetter,
+    onDecline: () -> Unit,
+    onFinish: (List<LetterInterest>) -> Unit,
+    onPlain: (Int) -> Unit,
+) {
+    val accept by rememberUpdatedState(onAccept)
+    val decline by rememberUpdatedState(onDecline)
+    val alreadyAccepted by rememberUpdatedState(accepted)
     val finish by rememberUpdatedState(onFinish)
     val plain by rememberUpdatedState(onPlain)
     val lifecycle by rememberAppLifecycleState()
@@ -85,7 +106,7 @@ private fun LetterAnimation(onFinish: (List<LetterInterest>) -> Unit, onPlain: (
                     WebView(context)
                 } catch (_: RuntimeException) {
                     // 有些设备没有启用系统 WebView。
-                    plain()
+                    plain(0)
                     return@AndroidView View(context)
                 }
                 current = web
@@ -105,19 +126,43 @@ private fun LetterAnimation(onFinish: (List<LetterInterest>) -> Unit, onPlain: (
                 }
                 web.addJavascriptInterface(object {
                     @JavascriptInterface
+                    fun acceptFirstLetter(checked: Boolean) {
+                        main.post {
+                            if (current !== web || !ready || !checked) return@post
+                            accept { saved ->
+                                if (current === web) {
+                                    web.evaluateJavascript("window.letterConsentSaved($saved)") { result ->
+                                        if (current === web && saved && result != "true") plain(pages.lastIndex)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    @JavascriptInterface
+                    fun declineFirstLetter() {
+                        main.post { if (current === web && ready && !alreadyAccepted) decline() }
+                    }
+
+                    @JavascriptInterface
                     fun onboardingContinue(selectionJson: String?) {
                         val selected = parseLetterInterests(selectionJson ?: return) ?: return
-                        main.post { if (current === web && ready) finish(selected) }
+                        main.post { if (current === web && ready && alreadyAccepted) finish(selected) }
                     }
 
                     @JavascriptInterface
                     fun onboardingSkip() {
-                        main.post { if (current === web && ready) finish(emptyList()) }
+                        main.post { if (current === web && ready && alreadyAccepted) finish(emptyList()) }
                     }
 
                     @JavascriptInterface
                     fun readWithoutAnimation() {
-                        main.post { if (current === web) plain() }
+                        main.post { if (current === web) plain(0) }
+                    }
+
+                    @JavascriptInterface
+                    fun readPageDirectly(index: Int) {
+                        main.post { if (current === web && ready && index in pages.indices) plain(index) }
                     }
                 }, BRIDGE)
                 web.webViewClient = object : WebViewClient() {
@@ -133,22 +178,22 @@ private fun LetterAnimation(onFinish: (List<LetterInterest>) -> Unit, onPlain: (
                         if (current !== view || url != LETTER_URL || ready) return
                         view.evaluateJavascript(
                             "!!(window.LaixinNative && window.FirstLetterOnboarding && window.FirstLetterPreview && " +
-                                "window.setFirstLetterPages && window.setFirstLetterPages(${firstLetterPagesJson()}))"
+                                "window.setFirstLetterPages && window.setFirstLetterPages(${firstLetterPagesJson(pages)}, $alreadyAccepted))"
                         ) { result ->
                             if (current === view) {
-                                if (result == "true") ready = true else plain()
+                                if (result == "true") ready = true else plain(0)
                             }
                         }
                     }
 
                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                        if (current === view && request.isForMainFrame) plain()
+                        if (current === view && request.isForMainFrame) plain(0)
                     }
 
                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                         if (current === view) {
                             current = null
-                            plain()
+                            plain(0)
                         }
                         return true
                     }
@@ -169,7 +214,7 @@ private fun LetterAnimation(onFinish: (List<LetterInterest>) -> Unit, onPlain: (
         )
         if (slow && !ready) {
             TextButton(
-                onClick = onPlain,
+                onClick = { onPlain(0) },
                 modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).background(MaterialTheme.colorScheme.surface)
             ) { Text("直接读信") }
         }

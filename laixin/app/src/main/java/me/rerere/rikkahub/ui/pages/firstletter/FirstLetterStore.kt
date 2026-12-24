@@ -30,15 +30,18 @@ internal class FirstLetterStore(private val prefs: SharedPreferences) {
         context.applicationContext.getSharedPreferences("laixin_first_letter", Context.MODE_PRIVATE)
     )
 
-    fun beginIfNew(previousAcceptance: Int) = synchronized(prefs) {
-        if (previousAcceptance == 0 && !prefs.contains(COMPLETED)) {
-            prefs.edit().putBoolean(COMPLETED, false).commit()
-        }
+    fun beginIfNew(previousAcceptance: Int): Boolean = synchronized(prefs) {
+        if (previousAcceptance != 0 || prefs.getBoolean(COMPLETED, false)) return@synchronized true
+        // 之前写入若失败，SharedPreferences 的内存值可能已改变；允许再次提交待收信。
+        prefs.edit().putBoolean(COMPLETED, false).commit()
     }
 
     fun shouldShow(): Boolean = !prefs.getBoolean(COMPLETED, true)
 
-    fun finish(selection: List<LetterInterest>): Boolean = synchronized(prefs) {
+    fun needsLetter(accepted: Boolean): Boolean = !accepted || shouldShow()
+
+    fun finish(selection: List<LetterInterest>, accepted: Boolean): Boolean = synchronized(prefs) {
+        if (!accepted) return@synchronized false
         if (!shouldShow()) return@synchronized prefs.getBoolean(COMPLETED, false)
         val ids = LetterInterest.entries.filter { it in selection }.map { it.id }
         prefs.edit()

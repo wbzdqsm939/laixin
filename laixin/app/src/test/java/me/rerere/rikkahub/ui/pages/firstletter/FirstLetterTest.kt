@@ -48,7 +48,7 @@ class FirstLetterTest {
     @Test fun previousAcceptanceIsNotANewUser() {
         open().beginIfNew(123)
         assertFalse(open().shouldShow())
-        assertFalse(open().finish(emptyList()))
+        assertFalse(open().finish(emptyList(), accepted = true))
         assertTrue(disk.isEmpty())
     }
 
@@ -64,7 +64,7 @@ class FirstLetterTest {
 
     @Test fun continuePersistsCanonicalIdsAcrossLaunches() {
         open().beginIfNew(0)
-        assertTrue(open().finish(parseLetterInterests("[\"work\",\"learning\"]")!!))
+        assertTrue(open().finish(parseLetterInterests("[\"work\",\"learning\"]")!!, accepted = true))
         assertEquals("[\"learning\",\"work\"]", open().savedSelectionJson())
         assertFalse(open().wasSkipped())
         assertFalse(open().shouldShow())
@@ -72,7 +72,7 @@ class FirstLetterTest {
 
     @Test fun skippedIsTerminalButDistinctFromChoosing() {
         open().beginIfNew(0)
-        assertTrue(open().finish(emptyList()))
+        assertTrue(open().finish(emptyList(), accepted = true))
         open().beginIfNew(0)
         assertFalse(open().shouldShow())
         assertEquals("[]", open().savedSelectionJson())
@@ -83,8 +83,8 @@ class FirstLetterTest {
         val one = open()
         one.beginIfNew(0)
         val two = open()
-        one.finish(listOf(LetterInterest.WORK))
-        two.finish(emptyList())
+        one.finish(listOf(LetterInterest.WORK), true)
+        two.finish(emptyList(), accepted = true)
         assertFalse(open().wasSkipped())
         assertEquals("[\"work\"]", open().savedSelectionJson())
     }
@@ -106,16 +106,54 @@ class FirstLetterTest {
     @Test fun unsuccessfulCommitIsReportedToUi() {
         open().beginIfNew(0)
         canWrite = false
-        assertFalse(open().finish(listOf(LetterInterest.DAILY)))
+        assertFalse(open().finish(listOf(LetterInterest.DAILY), true))
         assertTrue(open().shouldShow())
     }
 
     @Test fun nativeAndWebReaderShareFourRealPages() {
-        val encoded = firstLetterPagesJson()
+        val docs = listOf("用户协议", "隐私政策", "免责声明").map { LetterDocument(it, "开头\n\n${it.repeat(750)}\n结尾") }
+        val source = FirstLetterContent.pages(docs)
+        val encoded = firstLetterPagesJson(source)
         val pages = Json.decodeFromString<List<FirstLetterPage>>(encoded)
-        assertEquals(FirstLetterContent.pages, pages)
+        assertEquals(source, pages)
         assertEquals(4, pages.size)
-        assertTrue(pages.all { it.title.isNotBlank() && it.paragraphs.size >= 2 })
+        assertTrue(pages.all { it.title.isNotBlank() && it.paragraphs.isNotEmpty() })
+        assertTrue(pages.take(3).all { it.documents.isEmpty() })
+        assertEquals(docs, pages[3].documents)
         assertFalse(listOf("占位", "示例文字", "发布前替换", "这里放置").any { it in encoded })
+    }
+
+    @Test fun firstInstallGetsTheLetterBeforeAnyWrites() {
+        assertTrue(open().needsLetter(false))
+        assertTrue(disk.isEmpty())
+        assertFalse(open().needsLetter(true))
+    }
+
+    @Test fun skipAndContinueCannotBypassTermsEvenIfPending() {
+        open().beginIfNew(0)
+        assertFalse(open().finish(emptyList(), false))
+        assertFalse(open().finish(listOf(LetterInterest.DAILY), false))
+        assertEquals(mapOf("completed_v1" to false), disk)
+    }
+
+    @Test fun unfinished211StillGetsLetterWhenUpdating() {
+        disk["completed_v1"] = false
+        assertTrue(open().needsLetter(true))
+        assertTrue(open().finish(emptyList(), true))
+        assertFalse(open().needsLetter(true))
+        assertTrue(open().needsLetter(false))
+    }
+
+    @Test fun failedRegistrationIsReportedBeforeConsent() {
+        canWrite = false
+        assertFalse(open().beginIfNew(0))
+        assertTrue(open().needsLetter(false))
+        assertTrue(disk.isEmpty())
+    }
+
+    @Test fun incompleteLegalTextCannotBePublished() {
+        val valid = LetterDocument("标题", "正文")
+        assertTrue(runCatching { FirstLetterContent.pages(listOf(valid, valid)) }.isFailure)
+        assertTrue(runCatching { FirstLetterContent.pages(listOf(valid, valid, valid.copy(text = " "))) }.isFailure)
     }
 }

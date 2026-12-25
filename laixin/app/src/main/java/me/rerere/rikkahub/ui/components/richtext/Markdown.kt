@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.components.richtext
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import me.rerere.rikkahub.ui.tide.*
 
 import android.content.Intent
@@ -240,7 +241,7 @@ fun MarkdownBlock(
     } else {
         ProvideTextStyle(style) {
             Column(
-                modifier = if (atSea) modifier else modifier.padding(horizontal = 4.dp)
+                modifier = if (LocalStyleTokens.current.framework.readingLayout) modifier else modifier.padding(horizontal = 4.dp)
             ) {
                 data.astTree.children.fastForEach { child ->
                     MarkdownNode(
@@ -396,7 +397,7 @@ private fun MarkdownNode(
 
         // 引用块
         MarkdownElementTypes.BLOCK_QUOTE -> {
-            if (atSea) TideQuote {
+            if (LocalStyleTokens.current.framework.readingLayout) TideQuote {
                 node.children.fastForEach { child ->
                     MarkdownNode(node = child, content = content, onClickCitation = onClickCitation)
                 }
@@ -757,7 +758,7 @@ private fun Paragraph(
     val density = LocalDensity.current
     FlowRow(
         modifier = modifier.then(
-            if (node.nextSibling() != null) Modifier.padding(bottom = if (atSea) 11.dp else LocalTextStyle.current.fontSize.toDp())
+            if (node.nextSibling() != null) Modifier.padding(bottom = if (LocalStyleTokens.current.framework.readingLayout) 11.dp else LocalTextStyle.current.fontSize.toDp())
             else Modifier
         )
     ) {

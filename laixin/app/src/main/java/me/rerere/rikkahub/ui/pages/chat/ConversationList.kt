@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import me.rerere.rikkahub.ui.tide.*
 
 import me.rerere.hugeicons.HugeIcons
@@ -114,7 +115,7 @@ fun ColumnScope.ConversationList(
     LazyColumn(
         state = listState,
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(if (atSea) 0.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(if (LocalStyleTokens.current.framework.hasFolderOverview) 0.dp else 8.dp),
     ) {
         if (conversations.itemCount == 0) {
             item {
@@ -191,7 +192,7 @@ private fun DateHeaderItem(
     drawerItemAlpha: Float = 1f,
     modifier: Modifier = Modifier
 ) {
-    if (atSea) {
+    if (LocalStyleTokens.current.framework.hasFolderOverview) {
         Text(label, modifier.fillMaxWidth().padding(start = 4.dp, top = 13.dp, bottom = 4.dp),
             style = lettering(12.4f, tracking = .6f), color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
@@ -255,7 +256,7 @@ private fun ConversationItem(
     onClick: (Conversation) -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    val coastal = atSea
+    val coastal = LocalStyleTokens.current.framework.hasFolderOverview
     val backgroundColor = if (coastal && selected) MaterialTheme.colorScheme.secondaryContainer else if (selected) {
         MaterialTheme.colorScheme.surfaceColorAtElevation(8.dp).copy(alpha = drawerItemAlpha)
     } else {

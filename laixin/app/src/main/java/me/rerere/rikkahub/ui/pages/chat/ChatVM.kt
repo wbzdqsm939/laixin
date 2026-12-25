@@ -194,7 +194,7 @@ class ChatVM(
     override fun onCleared() {
         val c = conversation.value
         if (keepDraft && conversationReady && c.messageNodes.isNotEmpty() && lastWorkTicket == null &&
-            settings.value.uiStyleId == me.rerere.rikkahub.ui.theme.UiStyle.TIDE.id &&
+            me.rerere.rikkahub.ui.theme.StyleRegistry.resolve(settings.value.uiStyleId).keepsDrafts &&
             !inputState.isEditing() && inputState.messageContent.isEmpty()) {
             me.rerere.rikkahub.ui.tide.tideDrafts.save(c.assistantId.toString(), c.id.toString(),
                 inputState.textContent.text.toString(), inputState.quotation)

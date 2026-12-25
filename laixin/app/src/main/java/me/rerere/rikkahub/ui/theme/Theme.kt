@@ -65,7 +65,7 @@ fun RikkahubTheme(
     val useDynamic = settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val tokens = uiStyle.tokens
     val colorScheme = when {
-        tokens.coastalLayout && !useDynamic && settings.themeId == NEUTRAL_PALETTE ->
+        tokens.framework.useCoastalPaletteWhenNeutral && !useDynamic && settings.themeId == NEUTRAL_PALETTE ->
             tidePalettes.first().getColorScheme(darkTheme)
         useDynamic -> {
             val context = LocalContext.current

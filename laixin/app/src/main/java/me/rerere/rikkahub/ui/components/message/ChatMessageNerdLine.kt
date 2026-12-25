@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -53,7 +54,7 @@ fun ChatMessageNerdLine(
                 modifier = modifier.padding(horizontal = 4.dp),
             ) {
                 val usage = message.usage
-                val allowed = if (me.rerere.rikkahub.ui.tide.atSea) me.rerere.rikkahub.ui.tide.LocalTideStats.current
+                val allowed = if (LocalStyleTokens.current.framework.readingLayout) me.rerere.rikkahub.ui.tide.LocalTideStats.current
                     else settings.showTokenUsage
                 if (allowed && usage != null) {
                     // Input tokens

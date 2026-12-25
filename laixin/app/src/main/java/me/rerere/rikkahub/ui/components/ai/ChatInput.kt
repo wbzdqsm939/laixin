@@ -175,7 +175,8 @@ fun ChatInput(
     val toaster = LocalToaster.current
     val assistant = settings.getCurrentAssistant()
     val tokens = LocalStyleTokens.current
-    val tide = tokens.coastalLayout
+    val paper = tokens.framework.usesCoastalComposer
+    val toolSheet = tokens.framework.actions == me.rerere.rikkahub.ui.theme.ActionPanelLayout.GRID_WITH_MORE
     val metrics = TideMetrics(LocalConfiguration.current.screenWidthDp.toFloat(), LocalConfiguration.current.screenHeightDp.toFloat())
     var fieldFocused by remember { mutableStateOf(false) }
     val hazeTintColor = if (tokens.layeredInput) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface
@@ -570,16 +571,16 @@ fun ChatInput(
                             onShowCompressDialogChange = { showCompressDialog = it },
                             onDismiss = { dismissExpand() },
                             onTakePic = onLaunchCamera,
-                            tideVoice = if (voiceEnabled) ({ dismissExpand(); voiceToggle() }) else null,
-                            tideCall = { dismissExpand(); onVoiceCall() },
-                            tideModel = { model -> onUpdateChatModel(model); dismissExpand() },
+                            onVoiceShortcut = if (voiceEnabled) ({ dismissExpand(); voiceToggle() }) else null,
+                            onCallShortcut = { dismissExpand(); onVoiceCall() },
+                            onModelShortcut = { model -> onUpdateChatModel(model); dismissExpand() },
                             onPickImage = { imagePickerLauncher.launch("image/*") },
                             onPickVideo = { videoPickerLauncher.launch("video/*") },
                             onPickAudio = { audioPickerLauncher.launch("audio/*") },
                             onPickFile = { filePickerLauncher.launch(arrayOf("*/*")) },
                         )
     }
-    if (tide && expand == ExpandState.Files) {
+    if (toolSheet && expand == ExpandState.Files) {
         androidx.compose.material3.ModalBottomSheet(onDismissRequest = { dismissExpand() },
             sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = MaterialTheme.colorScheme.background,
@@ -597,7 +598,7 @@ fun ChatInput(
     val plain = assistant.background == null && settings.displaySetting.chatBackgroundColor == null
     // 空白海景没有聊天列表的 hazeSource。原生 elevation 在透明面上会漏出矩形内阴影。
     val surface = composerSurface(
-        tide, hasBlurSource, settings.displaySetting.enableBlurEffect, inputBgBitmap != null,
+        paper, hasBlurSource, settings.displaySetting.enableBlurEffect, inputBgBitmap != null,
         settings.displaySetting.inputFieldColor != null,
     )
     val fill = when (surface) {
@@ -606,15 +607,15 @@ fun ChatInput(
         ComposerSurface.PAPER -> hazeTintColor
     }
     Surface(
-        color = if (tide && plain && surface != ComposerSurface.BLUR) MaterialTheme.colorScheme.background else Color.Transparent,
+        color = if (paper && plain && surface != ComposerSurface.BLUR) MaterialTheme.colorScheme.background else Color.Transparent,
     ) {
         Column(
             modifier = modifier
-                .then(if (!tide && expand == ExpandState.Files) Modifier.statusBarsPadding() else Modifier)
+                .then(if (!toolSheet && expand == ExpandState.Files) Modifier.statusBarsPadding() else Modifier)
                 .imePadding()
                 .navigationBarsPadding()
-                .padding(horizontal = if (tide) metrics.dock.dp else tokens.chatGutter)
-                .then(if (tide) Modifier.padding(top = if (metrics.short) 5.dp else 6.dp,
+                .padding(horizontal = if (paper) metrics.dock.dp else tokens.chatGutter)
+                .then(if (paper) Modifier.padding(top = if (metrics.short) 5.dp else 6.dp,
                     bottom = if (imeVisile) 6.dp else if (metrics.short) 10.dp else 14.dp) else Modifier),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -622,7 +623,7 @@ fun ChatInput(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (tide && fill.alpha == 1f) tidePaperShadow(tokens.composerShape, fieldFocused) else Modifier)
+                    .then(if (paper && fill.alpha == 1f) tidePaperShadow(tokens.composerShape, fieldFocused) else Modifier)
                     .clip(tokens.composerShape)
                     .then(
                         if (surface == ComposerSurface.BLUR) Modifier.hazeEffect(
@@ -633,7 +634,7 @@ fun ChatInput(
                 shape = tokens.composerShape,
                 tonalElevation = 0.dp,
                 shadowElevation = 0.dp,
-                border = if (tide) tideEdge(fieldFocused) else null,
+                border = if (paper) tideEdge(fieldFocused) else null,
                 color = fill,
             ) {
                 // Use Box so background image can match parent size
@@ -651,9 +652,9 @@ fun ChatInput(
                         )
                     }
                     Column(
-                        modifier = if (tide) Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp)
+                        modifier = if (paper) Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 8.dp)
                             else Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(if (tide) 1.dp else 2.dp)
+                        verticalArrangement = Arrangement.spacedBy(if (paper) 1.dp else 2.dp)
                     ) {
                         state.quotation?.let { quote ->
                             Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -673,11 +674,11 @@ fun ChatInput(
                         } else TextInputRow(
                             state = state,
                             onSendMessage = { sendMessage() },
-                            tideVoice = if (tide && voiceEnabled) voiceToggle else null,
+                            voiceShortcut = if (paper && voiceEnabled) voiceToggle else null,
                             recording = asrState.isRecording, onFocus = { fieldFocused = it },
                         )
 
-                        if (tide) TideToolbar(
+                        if (paper) TideToolbar(
                             state, loading, asrState.isRecording,
                             onPlus = { focusManager.clearFocus(); keyboardController?.hide(); expandToggle(ExpandState.Files) },
                             search = {
@@ -841,7 +842,7 @@ fun ChatInput(
             }
 
             // Expanded content
-            if (!tide) Box(
+            if (!toolSheet) Box(
                 modifier = Modifier
                     .animateContentSize()
                     .fillMaxWidth()
@@ -900,7 +901,7 @@ private fun ActionIconButton(
 private fun TextInputRow(
     state: ChatInputState,
     onSendMessage: () -> Unit,
-    tideVoice: (() -> Unit)?, recording: Boolean, onFocus: (Boolean) -> Unit,
+    voiceShortcut: (() -> Unit)?, recording: Boolean, onFocus: (Boolean) -> Unit,
 ) {
     val displaySettings = LocalDisplaySettings.current
     val filesManager: FilesManager = koinInject()
@@ -977,7 +978,7 @@ private fun TextInputRow(
         val fieldFill = if (LocalStyleTokens.current.layeredInput) {
             MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.6f)
         } else Color.Transparent
-        if (atSea) {
+        if (LocalStyleTokens.current.framework.usesCoastalComposer) {
             val colors = MaterialTheme.colorScheme
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 10.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -1000,8 +1001,8 @@ private fun TextInputRow(
                     },
                 )
                 if (isFocused && !state.isEmpty()) TideButton(Glyph.Up, "全屏编辑", 18.dp, colors.onSurfaceVariant) { isFullScreen = true }
-                if (tideVoice != null) TideButton(if (recording) Glyph.Stop else Glyph.Mic,
-                    if (recording) "停止录音" else "语音消息", 20.dp, colors.onSurfaceVariant, click = tideVoice)
+                if (voiceShortcut != null) TideButton(if (recording) Glyph.Stop else Glyph.Mic,
+                    if (recording) "停止录音" else "语音消息", 20.dp, colors.onSurfaceVariant, click = voiceShortcut)
             }
         } else TextField(
             state = state.textContent,

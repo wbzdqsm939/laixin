@@ -767,6 +767,9 @@ data class DisplaySetting(
     val userBubbleImagePath: String = "",
     val assistantBubbleImagePath: String = "",
     val bubbleCornerRadius: Float = 16f,
+    // Null follows the selected style. Tint keys belong to a design, not to a theme.
+    val bubbleStyleId: String? = null,
+    val bubbleTints: Map<String, Long> = emptyMap(),
     val bubbleImageOverlayEnabled: Boolean = false, // 关=纯图片, 开=图片+主题色遮罩
 )
 

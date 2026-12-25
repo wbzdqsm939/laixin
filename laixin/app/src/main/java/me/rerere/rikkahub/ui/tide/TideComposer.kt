@@ -84,13 +84,13 @@ internal fun TideTool(icon: Glyph, text: String, on: Boolean = false, action: ()
 }
 
 @Composable
-internal fun ToolsGrid(vararg tiles: @Composable () -> Unit) {
+internal fun ToolsGrid(count: Int, tile: @Composable (Int) -> Unit) {
     val cols = if (LocalConfiguration.current.screenWidthDp < 315 || LocalConfiguration.current.fontScale > 1.32f) 3 else 4
     Column(Modifier.fillMaxWidth().padding(vertical = 15.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-        for (start in tiles.indices step cols) {
+        for (start in 0 until count step cols) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 repeat(cols) { i ->
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { tiles.getOrNull(start + i)?.invoke() }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { if (start + i < count) tile(start + i) }
                 }
             }
         }

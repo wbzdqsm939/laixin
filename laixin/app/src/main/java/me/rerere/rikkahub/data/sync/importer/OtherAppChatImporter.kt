@@ -12,7 +12,6 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
-import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.LocalDateTime
@@ -58,10 +57,22 @@ data class OtherAppChatPayload(
     val alternatives: Int = 0,
     val skippedExistingConversations: Int = 0,
     val kelivoSnapshot: Boolean = false,
+    val rikkaSchema: Int? = null,
+    val placeholderParts: Int = 0,
 ) {
     val nodeCount: Int get() = conversations.sumOf { it.messageNodes.size }
     val messageCount: Int get() = conversations.sumOf { conversation -> conversation.messageNodes.sumOf { it.messages.size } }
     val alternativeCount: Int get() = alternatives
+
+    /** Preview only the rows that can be added; do not re-add a skipped row deleted after preview. */
+    internal fun newOnly(existing: Set<String>): OtherAppChatPayload {
+        val pending = conversations.filterNot { it.id.toString() in existing }
+        return copy(
+            conversations = pending,
+            skippedExistingConversations = skippedExistingConversations + conversations.size - pending.size,
+            alternatives = pending.sumOf { chat -> chat.messageNodes.sumOf { (it.messages.size - 1).coerceAtLeast(0) } },
+        )
+    }
 }
 
 /**
@@ -86,7 +97,19 @@ object OtherAppChatImporter {
             OtherAppBackupType.KELIVO -> setOf("chats.json", "database/kelivo.db", "manifest.json")
             OtherAppBackupType.OPERIT1_ROOM -> setOf("app_database", "app_database-wal", "app_database-shm")
             OtherAppBackupType.OPERIT2_SNAPSHOT -> setOf("payload/runtime/data/database/operit2.sqlite")
-            OtherAppBackupType.RIKKAHUB -> setOf("rikka_hub.db", "rikka_hub-wal", "rikka_hub-shm")
+            OtherAppBackupType.RIKKAHUB -> setOf(
+                "rikka_hub.db", "rikka_hub-wal", "rikka_hub-shm", "rikka_hub.db-wal", "rikka_hub.db-shm",
+            )
+        }
+        if (type == OtherAppBackupType.RIKKAHUB) {
+            val temp = java.nio.file.Files.createTempDirectory(workDir.toPath(), "rikka-").toFile()
+            try {
+                scanZip(channel, archiveSize, targets, temp, type, kept)
+                require("rikka_hub.db" in kept) { "找不到 RikkaHub 聊天数据库" }
+                return parseRikkaHub(File(temp, "rikkahub.sqlite"), assistantId)
+            } finally {
+                temp.deleteRecursively()
+            }
         }
         // Use the ZIP central directory to extract only the known chat payload. The Operit 2
         // snapshot's bundled model catalogue and workspace are skipped without decompression.
@@ -120,10 +143,7 @@ object OtherAppChatImporter {
                 require("payload/runtime/data/database/operit2.sqlite" in kept) { "Operit 2 database not found" }
                 parseOperit2(File(workDir, "operit2.sqlite"), assistantId)
             }
-            OtherAppBackupType.RIKKAHUB -> {
-                require("rikka_hub.db" in kept) { "RikkaHub database not found" }
-                parseRikkaHub(File(workDir, "rikkahub.sqlite"), assistantId)
-            }
+            OtherAppBackupType.RIKKAHUB -> error("RikkaHub handled separately")
         }
     }
 
@@ -189,7 +209,8 @@ object OtherAppChatImporter {
                 val recordLength = 46L + nameLength + extraLength + commentLength
                 require(recordLength <= directoryOffset + directorySize - position)
                 val rest = readAt(channel, position + 46, nameLength + extraLength)
-                val charset = if (flags and 0x800 != 0) Charsets.UTF_8 else Charset.forName("CP437")
+                // All accepted entry paths are ASCII; CP437 is optional on Android.
+                val charset = if (flags and 0x800 != 0) Charsets.UTF_8 else StandardCharsets.US_ASCII
                 val name = String(rest, 0, nameLength, charset)
                 if (size == 0xffff_ffffL || compressed == 0xffff_ffffL || localOffset == 0xffff_ffffL) {
                     var extraPos = nameLength
@@ -267,7 +288,7 @@ object OtherAppChatImporter {
             val limit = minOf(length.toLong(), remaining, 64L * 1024).toInt()
             val target = ByteBuffer.wrap(buffer, offset, limit)
             val count = channel.read(target, position)
-            if (count < 0) return -1
+            require(count > 0) { "Unexpected end of compressed entry" }
             position += count
             remaining -= count
             return count
@@ -308,7 +329,7 @@ object OtherAppChatImporter {
         OtherAppBackupType.OPERIT2_SNAPSHOT -> "operit2.sqlite"
         OtherAppBackupType.RIKKAHUB -> when (entry) {
             "rikka_hub.db" -> "rikkahub.sqlite"
-            "rikka_hub-wal" -> "rikkahub.sqlite-wal"
+            "rikka_hub-wal", "rikka_hub.db-wal" -> "rikkahub.sqlite-wal"
             else -> "rikkahub.sqlite-shm"
         }
     }
@@ -604,55 +625,143 @@ object OtherAppChatImporter {
     }
 
     private fun parseRikkaHub(file: File, assistantId: Uuid): OtherAppChatPayload = readDatabase(file) { db ->
-        require(db.hasTable("ConversationEntity")) { "RikkaHub conversation table not found" }
+        require(db.hasTable("ConversationEntity")) { "找不到 RikkaHub 会话表" }
+        val schema = db.rawQuery("PRAGMA user_version", null).use { check(it.moveToFirst()); it.getInt(0) }
+        val split = db.hasTable("message_node")
+        val columns = mutableSetOf<String>()
+        db.rawQuery("PRAGMA table_info(ConversationEntity)", null).use { info ->
+            while (info.moveToNext()) columns.add(info.getString(1))
+        }
+        require("id" in columns && (split || "nodes" in columns)) { "缺少聊天记录" }
+        // Never SELECT *: the upstream schema can include large legacy nodes, config and workspace data.
+        val fields = listOf("id", "title", "create_at", "update_at", "is_pinned", "suggestions")
+            .filter { it in columns }.joinToString(",")
+        val order = if ("update_at" in columns) "update_at, id" else "id"
         val conversations = mutableListOf<Conversation>()
-        db.rawQuery("SELECT * FROM ConversationEntity ORDER BY update_at", null).use { rows ->
+        val ids = hashSetOf<String>()
+        val decoder = RikkaMessages()
+        db.rawQuery("SELECT $fields FROM ConversationEntity ORDER BY $order", null).use { rows ->
             while (rows.moveToNext()) {
                 val sourceId = rows.stringOr("id", "")
-                if (sourceId.isBlank()) continue
+                require(sourceId.isNotBlank() && ids.size < 100_000 && ids.add(sourceId))
+                val created = rows.longOr("create_at", 0L)
                 val nodes = mutableListOf<MessageNode>()
-                if (db.hasTable("message_node")) {
-                    db.rawQuery("SELECT id,messages,select_index FROM message_node WHERE conversation_id=? ORDER BY node_index", arrayOf(sourceId)).use { nodeRows ->
-                        while (nodeRows.moveToNext()) {
-                            val raw = nodeRows.stringOr("messages", "[]")
-                            val parsed = runCatching { JsonInstant.decodeFromString<List<UIMessage>>(raw) }.getOrNull()
-                            if (parsed != null && parsed.isNotEmpty()) {
-                                nodes += MessageNode(
-                                    id = stableUuid("rikkahub:node:${nodeRows.stringOr("id", "")}"),
-                                    messages = parsed.map { it.copy(id = stableUuid("rikkahub:message:$sourceId:${it.id}")) },
-                                    selectIndex = nodeRows.intOr("select_index", 0).coerceIn(0, (parsed.size - 1).coerceAtLeast(0)),
-                                )
-                            } else if (raw != "[]") {
-                                error("无法读取 RikkaHub 消息，已停止导入")
-                            }
+                if (split) {
+                    db.rawQuery(
+                        "SELECT id,messages,select_index FROM message_node WHERE conversation_id=? ORDER BY node_index,id",
+                        arrayOf(sourceId),
+                    ).use { records ->
+                        while (records.moveToNext()) {
+                            decoder.node(
+                                sourceId, records.stringOr("id", ""), nodes.size,
+                                JsonInstant.parseToJsonElement(records.stringOr("messages", "")).jsonArray,
+                                records.intOr("select_index", 0), created, split = true,
+                            )?.let(nodes::add)
                         }
                     }
                 }
-                if (nodes.isEmpty()) decodeNodes(rows.stringOr("nodes", "[]"), sourceId, nodes)
-                val created = rows.longOr("create_at", 0L)
+                if (nodes.isEmpty() && "nodes" in columns) {
+                    db.rawQuery("SELECT nodes FROM ConversationEntity WHERE id=?", arrayOf(sourceId)).use { old ->
+                        check(old.moveToFirst())
+                        val raw = old.stringOr("nodes", "[]").ifBlank { "[]" }
+                        for (item in JsonInstant.parseToJsonElement(raw).jsonArray) {
+                            val node = item.jsonObject
+                            decoder.node(
+                                sourceId, node.string("id") ?: "legacy-${nodes.size}", nodes.size,
+                                node.getValue("messages").jsonArray, node.int("selectIndex") ?: node.int("select_index") ?: 0,
+                                created, split = false,
+                            )?.let(nodes::add)
+                        }
+                    }
+                }
                 conversations += Conversation(
                     id = stableUuid("rikkahub:conversation:$sourceId"), assistantId = assistantId,
-                    title = rows.stringOr("title", "RikkaHub 对话").ifBlank { "RikkaHub 对话" },
-                    messageNodes = nodes.filter { it.messages.isNotEmpty() }.mapIndexed { i, node -> node.copy(
-                        id = stableUuid("rikkahub:node:$sourceId:$i:${node.id}"),
-                        messages = node.messages.map { message -> message.copy(id = stableUuid("rikkahub:message:$sourceId:${message.id}"), parts = message.parts.map(::archivePart)) },
-                    ) },
-                    createAt = Instant.ofEpochMilli(created),
-                    updateAt = Instant.ofEpochMilli(rows.longOr("update_at", created)),
+                    title = rows.stringOr("title", "").ifBlank { "RikkaHub 对话" }, messageNodes = nodes,
+                    createAt = Instant.ofEpochMilli(created), updateAt = Instant.ofEpochMilli(rows.longOr("update_at", created)),
                     isPinned = rows.intOr("is_pinned", 0) != 0,
-                    customSystemPrompt = rows.stringOr("custom_system_prompt", "").ifBlank { null },
                     chatSuggestions = rows.stringOr("suggestions", "[]").let { raw ->
                         runCatching { JsonInstant.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
                     },
                 )
             }
         }
-        OtherAppChatPayload(OtherAppBackupType.RIKKAHUB, conversations)
+        OtherAppChatPayload(
+            OtherAppBackupType.RIKKAHUB, conversations, alternatives = decoder.alternatives,
+            rikkaSchema = schema, placeholderParts = decoder.placeholders,
+        )
     }
 
-    private fun decodeNodes(raw: String, conversationId: String, output: MutableList<MessageNode>) {
-        if (raw.isBlank() || raw == "[]") return
-        output.addAll(JsonInstant.decodeFromString<List<MessageNode>>(raw))
+    /** Decode chat fields independently of the source app's polymorphic tool/attachment classes. */
+    private class RikkaMessages {
+        var alternatives = 0
+        var placeholders = 0
+        private var total = 0
+
+        fun node(
+            chat: String, key: String, index: Int, revisions: JsonArray, selected: Int, created: Long, split: Boolean,
+        ): MessageNode? {
+            if (revisions.isEmpty()) return null
+            require(key.isNotBlank() && revisions.size <= 2_000_000 - total)
+            total += revisions.size
+            alternatives += revisions.size - 1
+            // Preserve the 2.5.9–15 ID mapping, including the inner namespace used for split tables.
+            val nodeId = if (split) stableUuid("rikkahub:node:$key").toString() else key
+            val messages = revisions.mapIndexed { version, revision ->
+                val row = revision.jsonObject
+                val rawId = row.string("id").orEmpty().ifBlank { "$key:$index:$version" }
+                val id = if (split) stableUuid("rikkahub:message:$chat:$rawId").toString() else rawId
+                val role = when (row.string("role")?.lowercase()) {
+                    "user" -> MessageRole.USER
+                    "assistant" -> MessageRole.ASSISTANT
+                    "system" -> MessageRole.SYSTEM
+                    "tool" -> MessageRole.TOOL
+                    else -> error("不支持该 RikkaHub 消息角色")
+                }
+                val time = row.string("createdAt")
+                val instant = time?.let(::parseTimestamp) ?: Instant.ofEpochMilli(created)
+                val local = time?.let { runCatching { kotlinx.datetime.LocalDateTime.parse(it) }.getOrNull() }
+                val parts = row.getValue("parts").jsonArray.map { part ->
+                    val p = part.jsonObject
+                    when (p.string("type")) {
+                        "text" -> UIMessagePart.Text(requireNotNull(p.string("text")))
+                        "reasoning" -> {
+                            val start = p.string("createdAt")?.let(::parseTimestamp) ?: instant
+                            val end = p.string("finishedAt")?.let(::parseTimestamp) ?: start
+                            UIMessagePart.Reasoning(
+                                requireNotNull(p.string("reasoning")),
+                                createdAt = KotlinInstant.fromEpochMilliseconds(start.toEpochMilli()),
+                                finishedAt = KotlinInstant.fromEpochMilliseconds(end.toEpochMilli()),
+                            )
+                        }
+                        "voice_message" -> placeholder("[语音未随聊天迁移]" + p.string("transcript")?.let { "\n$it" }.orEmpty())
+                        "image" -> placeholder("[图片未随聊天迁移]")
+                        "document", "file", "video", "audio" -> placeholder("[附件未随聊天迁移]")
+                        "tool", "tool_call", "tool_result" -> placeholder("[历史工具记录，未导入参数和结果]")
+                        else -> placeholder("[未支持的消息片段]")
+                    }
+                }.ifEmpty { listOf(placeholder("[空消息]")) }
+                UIMessage(
+                    id = stableUuid("rikkahub:message:$chat:$id"), role = role, parts = parts,
+                    createdAt = local ?: localDateTime(instant),
+                    finishedAt = row.string("finishedAt")?.let { value ->
+                        runCatching { kotlinx.datetime.LocalDateTime.parse(value) }.getOrNull()
+                            ?: parseTimestamp(value)?.let(::localDateTime)
+                    },
+                    modelId = row.string("modelId")?.let { runCatching { Uuid.parse(it) }.getOrNull() },
+                    translation = row.string("translation"),
+                    usage = row["usage"]?.let { runCatching { JsonInstant.decodeFromString<TokenUsage>(it.toString()) }.getOrNull() },
+                )
+            }
+            return MessageNode(
+                id = stableUuid("rikkahub:node:$chat:$index:$nodeId"), messages = messages,
+                selectIndex = selected.coerceIn(messages.indices),
+            )
+        }
+
+        private fun placeholder(text: String): UIMessagePart.Text {
+            placeholders++
+            return UIMessagePart.Text(text)
+        }
     }
 
     private fun parseOperit2(file: File, assistantId: Uuid): OtherAppChatPayload = readDatabase(file) { db ->
@@ -736,18 +845,6 @@ object OtherAppChatImporter {
             "image", "video", "audio", "document", "voice_message" -> UIMessagePart.Text("[Operit 媒体附件未随聊天记录迁移]", metadata)
             else -> UIMessagePart.Text(content.ifBlank { "[$kind]" }, metadata)
         }
-    }
-
-    private fun archivePart(part: UIMessagePart): UIMessagePart = when (part) {
-        is UIMessagePart.Image -> UIMessagePart.Text("[图片未随聊天迁移]")
-        is UIMessagePart.Document -> UIMessagePart.Text("[附件未随聊天迁移 ${part.fileName}]")
-        is UIMessagePart.Video -> UIMessagePart.Text("[视频未随聊天迁移]")
-        is UIMessagePart.Audio -> UIMessagePart.Text("[音频未随聊天迁移]")
-        is UIMessagePart.VoiceMessage -> UIMessagePart.Text("[语音未随聊天迁移]\n${part.transcript}")
-        is UIMessagePart.Tool -> UIMessagePart.Text("[历史工具记录 ${part.toolName}]\n${part.input}\n" + part.output.map(::archivePart).filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text })
-        is UIMessagePart.ToolCall -> UIMessagePart.Text("[历史工具调用 ${part.toolName}]\n${part.arguments}")
-        is UIMessagePart.ToolResult -> UIMessagePart.Text("[历史工具结果 ${part.toolName}]\n${part.content}")
-        else -> part
     }
 
     private fun roleFromSender(sender: String): MessageRole = when (sender.lowercase()) {

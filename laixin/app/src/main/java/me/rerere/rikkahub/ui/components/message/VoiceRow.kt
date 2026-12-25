@@ -24,12 +24,10 @@ internal object VoiceOutput {
 
 @Composable internal fun VoiceRow(user:Boolean,ms:Long,text:String,playing:Boolean,estimate:Boolean=false,play:()->Unit){
     val d=LocalDisplaySettings.current
-    val color=if(user) d.userBubbleColor?.toComposeColor() ?: MaterialTheme.colorScheme.secondaryContainer else d.assistantBubbleColor?.toComposeColor() ?: MaterialTheme.colorScheme.surfaceContainerHigh
-    val image=if(user)d.userBubbleImagePath else d.assistantBubbleImagePath
     val seconds=((ms+500)/1000).coerceAtLeast(1)
     var expanded by remember(text){mutableStateOf(true)}
     @Composable fun frame(action:()->Unit,body:@Composable ()->Unit){
-        if(user || d.showAssistantBubble) BubbleSurface(image,d.bubbleCornerRadius.dp,color,d.bubbleImageOverlayEnabled,1f-d.chatBubbleTransparency/100f,action,body)
+        if(user || d.showAssistantBubble) BubbleSurface(user = user, onClick = action, content = body)
         else Box(Modifier.clickable(onClick=action).padding(8.dp)){body()}
     }
     Column(horizontalAlignment=if(user) Alignment.End else Alignment.Start,verticalArrangement=Arrangement.spacedBy(4.dp)){

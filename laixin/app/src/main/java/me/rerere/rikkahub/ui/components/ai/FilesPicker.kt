@@ -6,6 +6,11 @@
 
 package me.rerere.rikkahub.ui.components.ai
 
+import androidx.compose.runtime.key
+import me.rerere.rikkahub.ui.theme.Feature
+import me.rerere.rikkahub.ui.theme.FeatureCatalog
+import me.rerere.rikkahub.ui.theme.ActionPanelLayout
+import me.rerere.rikkahub.ui.theme.tools
 import me.rerere.rikkahub.ui.tide.*
 
 import me.rerere.rikkahub.ui.theme.LocalStyleTokens
@@ -82,6 +87,8 @@ import me.rerere.rikkahub.ui.context.LocalProviders
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.ui.hooks.ChatInputState
 
+private class PanelEntry(val media: Boolean, val render: @Composable (Boolean) -> Unit)
+
 @Composable
 internal fun FilesPicker(
     conversation: Conversation,
@@ -100,9 +107,9 @@ internal fun FilesPicker(
     onPickVideo: () -> Unit,
     onPickAudio: () -> Unit,
     onPickFile: () -> Unit,
-    tideVoice: (() -> Unit)? = null,
-    tideCall: () -> Unit = {},
-    tideModel: (me.rerere.ai.provider.Model) -> Unit = {},
+    onVoiceShortcut: (() -> Unit)? = null,
+    onCallShortcut: () -> Unit = {},
+    onModelShortcut: (me.rerere.ai.provider.Model) -> Unit = {},
 ) {
     // settings 仍保留给 InjectionQuickConfigSheet -> ExtensionSelector 使用（它需要完整 Settings）
     val settings = LocalSettings.current
@@ -111,67 +118,30 @@ internal fun FilesPicker(
     val mcpServers = LocalMcpServers.current
     val provider = currentChatModel?.findProvider(providers = providers)
     var showAutoCompressDialog by remember { mutableStateOf(false) }
-    val tide = atSea
+    val style = LocalStyleTokens.current.framework
     var advanced by remember { mutableStateOf(false) }
     val navigate = LocalNavController.current
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = LocalStyleTokens.current.pageGutter, vertical = if (tide) 0.dp else LocalStyleTokens.current.pageGutter),
-        verticalArrangement = Arrangement.spacedBy(LocalStyleTokens.current.actionPanelGap)
-    ) {
-        if (tide) {
-            ToolsGrid(
-                { TideTool(Glyph.Image, "图片", action = onPickImage) },
-                { TideTool(Glyph.File, "文件", action = onPickFile) },
-                { if (tideVoice != null) TideTool(Glyph.Mic, "语音消息", action = tideVoice) else TakePicButton(onTakePic) },
-                { TideTool(Glyph.Wave, "语音通话", action = tideCall) },
-                { LongChatPanel(conversation, assistant, onUpdateAssistant, onDismiss, tile = true) },
-                { TideTool(Glyph.Dots, "工作模式", assistant.workModeEnabled) {
-                    onUpdateAssistant(assistant.copy(workModeEnabled = !assistant.workModeEnabled))
-                } },
-                { ModelSelector(modelId = assistant.chatModelId ?: settings.chatModelId,
-                    providers = settings.providers, type = me.rerere.ai.provider.ModelType.CHAT,
-                    anchor = { open -> TideTool(Glyph.Star, "模型", action = open) }, onSelect = tideModel) },
-                { TideTool(Glyph.Theme, "主题与美化") { onDismiss(); navigate.navigate(me.rerere.rikkahub.Screen.SettingDisplayTheme) } },
-            )
-            TideRow(Glyph.Plus, if (advanced) "收起其他工具" else "拍照、扩展与更多工具") { advanced = !advanced }
-        }
-        if (!tide || advanced) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (!tide || tideVoice != null) TakePicButton(onLaunchCamera = onTakePic)
-
-            ImagePickButton(onClick = onPickImage)
-
-            if (provider != null && provider is ProviderSetting.Google) {
-                VideoPickButton(onClick = onPickVideo)
-
-                AudioPickButton(onClick = onPickAudio)
-            }
-
-            FilePickButton(onClick = onPickFile)
-        }
-
-        HorizontalDivider(
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        if (mcpServers.isNotEmpty()) {
-            McpPickerListItem(
-                assistant = assistant,
-                servers = mcpServers,
-                mcpManager = mcpManager,
-                onUpdateAssistant = onUpdateAssistant,
-            )
-        }
-
-        // Extensions (Quick Messages + Prompt Injections + Skills)
+    val toggleWork = { onUpdateAssistant(assistant.copy(workModeEnabled = !assistant.workModeEnabled)) }
+    val entries = mutableListOf<Feature<PanelEntry>>()
+    fun tool(id: String, available: Boolean = true, media: Boolean = false,
+             render: @Composable (Boolean) -> Unit) {
+        entries += Feature(id, PanelEntry(media, render), available)
+    }
+    // Register an ordinary tool here once. The list and the overflow use the same renderer.
+    tool("camera", media = true) { TakePicButton(onTakePic) }
+    tool("image", media = true) { tile ->
+        if (tile) TideTool(Glyph.Image, "图片", action = onPickImage) else ImagePickButton(onPickImage)
+    }
+    tool("video", provider is ProviderSetting.Google, media = true) { VideoPickButton(onPickVideo) }
+    tool("audio", provider is ProviderSetting.Google, media = true) { AudioPickButton(onPickAudio) }
+    tool("file", media = true) { tile ->
+        if (tile) TideTool(Glyph.File, "文件", action = onPickFile) else FilePickButton(onPickFile)
+    }
+    tool("mcp", mcpServers.isNotEmpty()) {
+        McpPickerListItem(assistant = assistant, servers = mcpServers, mcpManager = mcpManager,
+            onUpdateAssistant = onUpdateAssistant)
+    }
+    tool("extensions") {
         val activeCount =
             assistant.quickMessageIds.size + assistant.modeInjectionIds.size + assistant.lorebookIds.size + assistant.enabledSkills.size
         ListItem(
@@ -199,52 +169,24 @@ internal fun FilesPicker(
                     onShowInjectionSheetChange(true)
                 },
         )
-
-        PermissionPanel(assistant,onUpdateAssistant)
-        ChatImagePanel(assistant, onUpdateAssistant, onDismiss)
-        if (!tide) LongChatPanel(conversation,assistant,onUpdateAssistant,onDismiss)
-        // 工作模式：用户自己也能在这里开/关，和 AI 申请走的是同一个字段
-        ListItem(
-            leadingContent = {
-                Icon(
-                    imageVector = HugeIcons.Briefcase01,
-                    contentDescription = "工作模式",
-                )
-            },
-            headlineContent = {
-                Text("工作模式")
-            },
+    }
+    tool("permissions") { PermissionPanel(assistant, onUpdateAssistant) }
+    tool("generate_image") { ChatImagePanel(assistant, onUpdateAssistant, onDismiss) }
+    tool("long_chat") { tile -> LongChatPanel(conversation, assistant, onUpdateAssistant, onDismiss, tile) }
+    tool("work") { tile ->
+        if (tile) TideTool(Glyph.Dots, "工作模式", assistant.workModeEnabled, toggleWork)
+        else ListItem(
+            leadingContent = { Icon(HugeIcons.Briefcase01, null) }, headlineContent = { Text("工作模式") },
             supportingContent = {
-                Text(
-                    text = if (assistant.workModeEnabled) {
-                        "可以生成 Word、PPT、Excel、PDF，可以读写文件。"
-                    } else {
-                        "开启后可生成文档，会增加用量。"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Text(if (assistant.workModeEnabled) "可以生成 Word、PPT、Excel、PDF，可以读写文件。"
+                    else "开启后可生成文档，会增加用量。", style = MaterialTheme.typography.labelSmall)
             },
-            trailingContent = {
-                androidx.compose.material3.Switch(
-                    checked = assistant.workModeEnabled,
-                    onCheckedChange = { enabled ->
-                        onUpdateAssistant(assistant.copy(workModeEnabled = enabled))
-                    },
-                )
-            },
-            modifier = Modifier
-                .clip(MaterialTheme.shapes.large)
-                .clickable {
-                    onUpdateAssistant(assistant.copy(workModeEnabled = !assistant.workModeEnabled))
-                },
+            trailingContent = { Switch(assistant.workModeEnabled, onCheckedChange = { toggleWork() }) },
+            modifier = Modifier.clip(MaterialTheme.shapes.large).clickable(onClick = toggleWork),
         )
-
-        HorizontalDivider(
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        // Compress History Button
+    }
+    tool("compress") {
+        HorizontalDivider()
         ListItem(
             leadingContent = {
                 Icon(
@@ -270,8 +212,8 @@ internal fun FilesPicker(
                     onShowCompressDialogChange(true)
                 },
         )
-
-        // Auto Compress Entry：独立的菜单项，不放在「压缩历史」里面
+    }
+    tool("auto_compress") {
         ListItem(
             leadingContent = {
                 Icon(
@@ -301,6 +243,49 @@ internal fun FilesPicker(
                     showAutoCompressDialog = true
                 },
         )
+    }
+    // In inline layouts these shortcuts are already in the toolbar or top bar.
+    val shortcuts = style.actions == ActionPanelLayout.GRID_WITH_MORE
+    tool("voice", shortcuts && onVoiceShortcut != null) {
+        TideTool(Glyph.Mic, "语音消息", action = checkNotNull(onVoiceShortcut))
+    }
+    tool("call", shortcuts) { TideTool(Glyph.Wave, "语音通话", action = onCallShortcut) }
+    tool("model", shortcuts) {
+        ModelSelector(modelId = assistant.chatModelId ?: settings.chatModelId, providers = settings.providers,
+            type = me.rerere.ai.provider.ModelType.CHAT,
+            anchor = { open -> TideTool(Glyph.Star, "模型", action = open) }, onSelect = onModelShortcut)
+    }
+    tool("appearance") { tile ->
+        val open = { onDismiss(); navigate.navigate(Screen.SettingDisplayTheme); Unit }
+        if (tile) TideTool(Glyph.Theme, "主题与美化", action = open)
+        else ListItem(headlineContent = { Text("主题与美化") }, modifier = Modifier.clickable(onClick = open))
+    }
+    val plan = FeatureCatalog(entries).tools(style)
+    val tokens = LocalStyleTokens.current
+    Column(
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(horizontal = tokens.pageGutter, vertical = if (shortcuts) 0.dp else tokens.pageGutter),
+        verticalArrangement = Arrangement.spacedBy(tokens.actionPanelGap),
+    ) {
+        if (plan.primary.isNotEmpty()) {
+            ToolsGrid(plan.primary.size) { index ->
+                val entry = plan.primary[index]
+                key(entry.id) { entry.content.render(true) }
+            }
+            if (plan.remaining.isNotEmpty()) TideRow(Glyph.Plus, if (advanced) "收起其他工具" else "扩展与更多工具") {
+                advanced = !advanced
+            }
+        }
+        if (plan.primary.isEmpty() || advanced) {
+            val (media, rows) = plan.remaining.partition { it.content.media }
+            if (media.isNotEmpty()) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    media.forEach { entry -> key(entry.id) { entry.content.render(false) } }
+                }
+                HorizontalDivider()
+            }
+            rows.forEach { entry -> key(entry.id) { entry.content.render(false) } }
         }
     }
 

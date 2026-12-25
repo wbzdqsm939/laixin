@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import com.dokar.sonner.ToastType
 import java.io.File
 import java.io.FileInputStream
+import me.rerere.rikkahub.data.sync.importer.ChatArchiveSource
 import me.rerere.rikkahub.data.sync.importer.OtherAppBackupType
 import me.rerere.rikkahub.data.sync.importer.OtherAppChatImporter
 import me.rerere.rikkahub.data.sync.importer.OtherAppChatPayload
@@ -82,7 +83,9 @@ private data class PendingBackup(
 private data class OtherAppPreview(
     val source: OtherAppBackupType,
     val payload: OtherAppChatPayload,
-    val stagingDir: File,
+    val newChats: OtherAppChatPayload,
+    val recipient: String,
+    val redirected: Boolean,
     val fileName: String,
 )
 
@@ -163,7 +166,6 @@ fun ImportExportTab(
         pending?.draft?.discard()
         pending?.file?.delete()
         pending = null
-        otherPreview?.stagingDir?.deleteRecursively()
         otherPreview = null
     }
 
@@ -187,12 +189,12 @@ fun ImportExportTab(
 
     fun confirmOtherAppImport() {
         val selected = otherPreview ?: return
-        if (isRestoring || isExporting) return
+        if (isRestoring || isExporting || selected.newChats.conversations.isEmpty()) return
         otherPreview = null
         isRestoring = true
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val result = vm.importOtherAppChats(selected.payload)
+                val result = vm.importOtherAppChats(selected.newChats)
                 val name = context.getString(otherAppLabel(selected.source))
                 toaster.show(
                     context.getString(
@@ -209,7 +211,6 @@ fun ImportExportTab(
             } catch (_: Exception) {
                 failed(false)
             } finally {
-                selected.stagingDir.deleteRecursively()
                 isRestoring = false
             }
         }
@@ -284,6 +285,36 @@ fun ImportExportTab(
         }
     }
 
+    suspend fun previewChats(uri: Uri, type: OtherAppBackupType, copy: File? = null): OtherAppPreview {
+        val settings = vm.settings.value
+        check(!settings.init)
+        val recipient = settings.assistants.first { it.id == settings.assistantId }
+        val directory = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "other-").toFile()
+        try {
+            val job = currentCoroutineContext()
+            val payload = if (copy != null) {
+                OtherAppChatImporter.read(copy, type, recipient.id, directory)
+            } else {
+                // A document provider may return a pipe or a non-seekable slice. Always copy
+                // through the bounded private stream path so ZIP directory reads do not depend
+                // on the provider exposing a FileChannel.
+                checkNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                    val free = context.cacheDir.usableSpace
+                    val limit = if (free <= 0) BackupFileInspector.MAX_BYTES else free - 32L * 1024 * 1024
+                    val stage = java.nio.file.Files.createTempDirectory(directory.toPath(), "read-").toFile()
+                    ChatArchiveSource.readStream(input, type, recipient.id, stage, limit) { job.ensureActive() }
+                }
+            }
+            job.ensureActive()
+            return OtherAppPreview(
+                type, payload, vm.previewNewChats(payload), recipient.name.ifBlank { "当前助手" }, copy != null,
+                context.backupName(uri).filterNot { it.isISOControl() }.take(160),
+            )
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     val openDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -295,28 +326,11 @@ fun ImportExportTab(
                 isRestoring = true
                 previewing = local || otherType != null
                 var temporary: File? = null
-                var otherStaging: File? = null
+                var redirected: OtherAppPreview? = null
                 var draft: OrangeDraft? = null
                 try {
                     if (otherType != null) {
-                        val stage = withContext(Dispatchers.IO) {
-                            val directory = File.createTempFile("other_app_import_", "", context.cacheDir).apply {
-                                check(delete() && mkdir())
-                            }
-                            otherStaging = directory
-                            val payload = context.contentResolver.openFileDescriptor(uri, "r")?.use { descriptor ->
-                                FileInputStream(descriptor.fileDescriptor).use { input ->
-                                    input.channel.use { channel ->
-                                        OtherAppChatImporter.read(channel, channel.size(), otherType, vm.settings.value.assistantId, directory)
-                                    }
-                                }
-                            } ?: error("无法读取所选备份")
-                            directory to payload
-                        }
-                        otherPreview = OtherAppPreview(otherType, stage.second, stage.first, context.backupName(uri))
-                        otherStaging = null // preview owns the temporary extracted chat data
-                        previewing = false
-                        isRestoring = false
+                        otherPreview = withContext(Dispatchers.IO) { previewChats(uri, otherType) }
                         return@launch
                     }
                     val inspection = withContext(Dispatchers.IO) {
@@ -326,6 +340,11 @@ fun ImportExportTab(
                         context.copyForImport(uri, file, local)
                         if (!local) return@withContext null
                         val job = currentCoroutineContext()
+                        if (ChatArchiveSource.newerForeignStore(file)) {
+                            // Never pass a newer unmarked store to the full Orange/Room restore path.
+                            redirected = previewChats(uri, OtherAppBackupType.RIKKAHUB, file)
+                            return@withContext null
+                        }
                         val report = BackupFileInspector.inspect(
                             file = file,
                             displayName = context.backupName(uri),
@@ -345,6 +364,10 @@ fun ImportExportTab(
                             draft = vm.prepareOrange(context.applicationContext, file, report)
                         }
                         report
+                    }
+                    if (redirected != null) {
+                        otherPreview = redirected
+                        return@launch
                     }
                     val file = checkNotNull(temporary)
                     if (local) {
@@ -372,7 +395,6 @@ fun ImportExportTab(
                 } finally {
                     draft?.discard()
                     temporary?.delete()
-                    otherStaging?.deleteRecursively()
                     previewing = false
                     isRestoring = false
                 }
@@ -422,7 +444,7 @@ fun ImportExportTab(
                     onClick = if (!busy) {
                         {
                             importType = "local"
-                            openDocumentLauncher.launch(arrayOf("application/zip"))
+                            openDocumentLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
                         }
                     } else null,
                     headlineContent = { Text(stringResource(R.string.backup_page_local_backup_import)) },
@@ -560,9 +582,24 @@ fun ImportExportTab(
                     Text(stringResource(R.string.backup_page_other_app_preview_summary, selected.fileName))
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(stringResource(R.string.backup_page_other_app_preview_counts, payload.conversations.size, payload.nodeCount, payload.messageCount))
+                    val plan = selected.newChats
+                    if (selected.redirected) {
+                        Text("备份数据库版本高于来信，不能整库恢复。已切换到仅导入聊天的预览，尚未写入。")
+                    }
+                    Text("接收助手：${selected.recipient}")
+                    Text("可新增 ${plan.conversations.size} 个会话（${plan.messageCount} 条消息），已有 ${plan.skippedExistingConversations} 个会话。")
+                    if (plan.skippedExistingConversations > 0) {
+                        Text("已存在的会话按原会话标识跳过，不合并后续消息，也不会移动到其他助手。")
+                    }
+                    if (plan.conversations.isEmpty()) {
+                        Text(if (payload.conversations.isEmpty()) "备份中没有会话。" else "没有可新增的会话，无需重复导入。")
+                    }
+                    payload.rikkaSchema?.let { version ->
+                        Text("源数据库版本：$version。备份中的 ${payload.placeholderParts} 个媒体、工具或不支持的片段以文字占位，不迁移工具参数、结果、设置和密钥。")
+                    }
                     if (payload.kelivoSnapshot) Text(stringResource(R.string.backup_kelivo_snapshot_note))
-                    if (payload.alternativeCount > 0) {
-                        Text(stringResource(R.string.backup_page_other_app_preview_alternatives, payload.alternativeCount))
+                    if (plan.alternativeCount > 0) {
+                        Text(stringResource(R.string.backup_page_other_app_preview_alternatives, plan.alternativeCount))
                     }
                     if (payload.skippedMessages > 0) {
                         Text(stringResource(R.string.backup_page_other_app_preview_skipped, payload.skippedMessages))
@@ -571,13 +608,14 @@ fun ImportExportTab(
                 }
             },
             confirmButton = {
-                Button(onClick = { confirmOtherAppImport() }) {
+                if (selected.newChats.conversations.isNotEmpty()) Button(onClick = { confirmOtherAppImport() }) {
                     Text(stringResource(R.string.backup_page_other_app_import_confirm))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { discardPreview() }) {
-                    Text(stringResource(R.string.backup_page_inspect_cancel))
+                    Text(stringResource(if (selected.newChats.conversations.isEmpty()) R.string.backup_page_inspect_close
+                        else R.string.backup_page_inspect_cancel))
                 }
             },
         )

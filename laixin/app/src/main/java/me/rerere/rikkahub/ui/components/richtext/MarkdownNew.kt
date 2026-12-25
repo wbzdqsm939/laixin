@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.components.richtext
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import me.rerere.rikkahub.ui.tide.*
 
 import androidx.compose.foundation.background
@@ -561,7 +562,7 @@ private fun HtmlCodeBlock(element: Element) {
 
 @Composable
 private fun HtmlBlockquote(element: Element, onClickCitation: (String) -> Unit) {
-    if (atSea) TideQuote { element.childNodes().fastForEach { HtmlBodyNode(it, onClickCitation) } }
+    if (LocalStyleTokens.current.framework.readingLayout) TideQuote { element.childNodes().fastForEach { HtmlBodyNode(it, onClickCitation) } }
     else ProvideTextStyle(LocalTextStyle.current.copy(fontStyle = FontStyle.Italic)) {
         val borderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
         val bgColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.2f)

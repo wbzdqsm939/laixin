@@ -5,6 +5,7 @@
  */
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import me.rerere.rikkahub.ui.tide.*
 
 import androidx.compose.animation.AnimatedVisibility
@@ -58,7 +59,7 @@ internal fun ReasoningBlock(
     generating: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val tide = atSea
+    val tide = LocalStyleTokens.current.framework.readingLayout
     if (tide && !LocalTideThoughts.current) return
     val prefs = LocalDisplaySettings.current
     val running = generating && reasoning.finishedAt == null

@@ -57,6 +57,7 @@ import me.rerere.rikkahub.ui.theme.CustomColors
 import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import me.rerere.rikkahub.ui.theme.UiStyle
 import me.rerere.rikkahub.ui.theme.tokens
+import me.rerere.rikkahub.ui.theme.framework
 import me.rerere.rikkahub.utils.plus
 import org.koin.androidx.compose.koinViewModel
 
@@ -68,7 +69,7 @@ fun SettingDisplayThemePage(vm: SettingVM = koinViewModel()) {
     val nav = LocalNavController.current
     val style = UiStyle.fromId(settings.uiStyleId)
     val tokens = LocalStyleTokens.current
-    if (style == UiStyle.TIDE) {
+    if (style.framework.isCoastal) {
         TideAppearance(settings, vm)
         return
     }
@@ -106,6 +107,7 @@ fun SettingDisplayThemePage(vm: SettingVM = koinViewModel()) {
                     )
                 }
             }
+            item("bubbles") { BubblePicker(settings.displaySetting, vm) }
             item("mode") {
                 CardGroup(title = { Text("显示模式") }) {
                     item(
@@ -168,7 +170,7 @@ private fun StyleCard(style: UiStyle, selected: Boolean, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (style == UiStyle.TIDE) TideMiniature(style) else Column(
+        if (style.framework.isCoastal) TideMiniature(style) else Column(
             modifier = Modifier.size(64.dp, 72.dp).clip(RoundedCornerShape(10.dp))
                 .background(colors.surfaceContainerHigh).padding(7.dp),
             verticalArrangement = Arrangement.SpaceBetween,

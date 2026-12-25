@@ -63,7 +63,7 @@ class ChatDrawerVM(
     val allFolders = _allFolders.asStateFlow()
     val conversations: Flow<PagingData<ConversationListItem>> =
         combine(assistantIdFlow, _selectedFolderId, _allFolders,
-            settingsStore.settingsFlow.map { it.uiStyleId == me.rerere.rikkahub.ui.theme.UiStyle.TIDE.id }.distinctUntilChanged()
+            settingsStore.settingsFlow.map { me.rerere.rikkahub.ui.theme.StyleRegistry.resolve(it.uiStyleId).hasFolderOverview }.distinctUntilChanged()
         ) { assistantId, folderId, all, coastal ->
             Triple(assistantId, folderId, coastal && all)
         }.distinctUntilChanged()

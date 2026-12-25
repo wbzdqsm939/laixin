@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import me.rerere.rikkahub.ui.tide.*
  
 import android.content.Intent
@@ -150,7 +151,8 @@ fun ChatMessage(
 ) {
     val message = node.messages[node.selectIndex]
     val settings = LocalDisplaySettings.current
-    val coastal = atSea
+    val coastal = LocalStyleTokens.current.framework.readingLayout
+    val compact = LocalStyleTokens.current.framework.messageActions == me.rerere.rikkahub.ui.theme.MessageActionLayout.COMPACT
     val mine = message.role == MessageRole.USER
     val tideText = if (coastal) lettering(16f, height = if (mine) 27.84f else 30.24f, tracking = .192f) else LocalTextStyle.current
     val textStyle = tideText.copy(
@@ -226,7 +228,7 @@ fun ChatMessage(
                     onToolAnswer = onToolAnswer,
                     onUserMessageClick = when {
                         !mine -> null
-                        coastal -> ({ if (!loading) showActionsSheet = true })
+                        compact -> ({ if (!loading) showActionsSheet = true })
                         else -> onEdit
                     },
                 )
@@ -247,7 +249,7 @@ fun ChatMessage(
         }
  
         AnimatedVisibility(
-            visible = showActions && (!coastal || !mine || node.messages.size > 1 ||
+            visible = showActions && (!compact || !mine || node.messages.size > 1 ||
                 message.parts.none { it is UIMessagePart.Text && it.text.isNotBlank() }),
             enter = slideInVertically { it / 2 } + fadeIn(),
             exit = slideOutVertically { it / 2 } + fadeOut()
@@ -287,8 +289,8 @@ fun ChatMessage(
             },
             isFavorite = isFavorite,
             onToggleFavorite = onToggleFavorite,
-            onTideTranslate = onTranslate, onTideClear = onClearTranslation,
-            onTideRegenerate = onRegenerate,
+            onTranslate = onTranslate, onClearTranslation = onClearTranslation,
+            onRegenerate = onRegenerate,
             onWebViewPreview = {
                 val textContent = message.parts
                     .filterIsInstance<UIMessagePart.Text>()
@@ -339,7 +341,6 @@ private fun MessagePartsBlock(
     // 消息输出HapticFeedback
     val hapticFeedback = LocalHapticFeedback.current
     val displaySettings = LocalDisplaySettings.current
-    val bubbleAlpha = 1f - displaySettings.chatBubbleTransparency / 100f
     val partsState by rememberUpdatedState(parts)
  
     val handleClickCitation: (String) -> Unit = remember {
@@ -437,14 +438,7 @@ private fun MessagePartsBlock(
                                         ) {
                                             bubbleSegments.fastForEachIndexed { segIndex, segment ->
                                                 key(segIndex) {
-                                                    BubbleSurface(
-                                                        imagePath = displaySettings.userBubbleImagePath,
-                                                        cornerRadius = displaySettings.bubbleCornerRadius.dp,
-                                                        color = displaySettings.userBubbleColor?.let { it.toComposeColor() } ?: MaterialTheme.colorScheme.secondaryContainer,
-                                                        overlayEnabled = displaySettings.bubbleImageOverlayEnabled,
-                                                        bubbleAlpha = bubbleAlpha,
-                                                        onClick = { onUserMessageClick?.invoke() },
-                                                    ) {
+                                                    BubbleSurface(user = true, onClick = onUserMessageClick) {
                                                         MarkdownBlock(
                                                             content = segment.replaceRegexes(
                                                                 assistant = assistant,
@@ -458,14 +452,7 @@ private fun MessagePartsBlock(
                                             }
                                         }
                                     } else {
-                                        BubbleSurface(
-                                            imagePath = displaySettings.userBubbleImagePath,
-                                            cornerRadius = displaySettings.bubbleCornerRadius.dp,
-                                            color = displaySettings.userBubbleColor?.let { it.toComposeColor() } ?: MaterialTheme.colorScheme.secondaryContainer,
-                                            overlayEnabled = displaySettings.bubbleImageOverlayEnabled,
-                                            bubbleAlpha = bubbleAlpha,
-                                            onClick = { onUserMessageClick?.invoke() },
-                                        ) {
+                                        BubbleSurface(user = true, onClick = onUserMessageClick) {
                                             MarkdownBlock(
                                                 content = displayText.replaceRegexes(
                                                     assistant = assistant,
@@ -488,13 +475,7 @@ private fun MessagePartsBlock(
                                         bubbleSegments.fastForEachIndexed { segIndex, segment ->
                                             key(segIndex) {
                                                 if (displaySettings.showAssistantBubble) {
-                                                    BubbleSurface(
-                                                        imagePath = displaySettings.assistantBubbleImagePath,
-                                                        cornerRadius = displaySettings.bubbleCornerRadius.dp,
-                                                        color = displaySettings.assistantBubbleColor?.let { it.toComposeColor() } ?: MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                        overlayEnabled = displaySettings.bubbleImageOverlayEnabled,
-                                                        bubbleAlpha = bubbleAlpha,
-                                                    ) {
+                                                    BubbleSurface(user = false) {
                                                         MarkdownBlock(
                                                             content = segment.replaceRegexes(
                                                                 assistant = assistant,
@@ -521,13 +502,7 @@ private fun MessagePartsBlock(
                                     }
                                 } else {
                                     if (displaySettings.showAssistantBubble) {
-                                        BubbleSurface(
-                                            imagePath = displaySettings.assistantBubbleImagePath,
-                                            cornerRadius = displaySettings.bubbleCornerRadius.dp,
-                                            color = displaySettings.assistantBubbleColor?.let { it.toComposeColor() } ?: MaterialTheme.colorScheme.surfaceContainerHigh,
-                                            overlayEnabled = displaySettings.bubbleImageOverlayEnabled,
-                                            bubbleAlpha = bubbleAlpha,
-                                        ) {
+                                        BubbleSurface(user = false) {
                                             MarkdownBlock(
                                                 content = displayText.replaceRegexes(
                                                     assistant = assistant,
@@ -747,62 +722,3 @@ private fun MessagePartsBlock(
         GeneratedDocuments(parts = parts)
     }
 }
- 
-@Composable
-internal fun BubbleSurface(
-    imagePath: String,
-    cornerRadius: Dp,
-    color: Color,
-    overlayEnabled: Boolean,
-    bubbleAlpha: Float,
-    onClick: (() -> Unit)? = null,
-    content: @Composable () -> Unit,
-) {
-    val hasImage = imagePath.isNotBlank() && java.io.File(imagePath).exists()
-    if (atSea && onClick != null) {
-        val corner = if (cornerRadius == 16.dp) 21.dp else cornerRadius
-        val shape = RoundedCornerShape(corner, corner, corner.coerceAtMost(6.dp), corner)
-        Box(modifier = Modifier.widthIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp -
-            (if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp <= 365) 36.dp else 44.dp))
-            .coerceAtLeast(100.dp) * .86f).clip(shape).clickable(onClick = onClick)) {
-            if (hasImage) AsyncImage(model = imagePath, contentDescription = null,
-                contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
-            if (!hasImage || overlayEnabled) Box(Modifier.matchParentSize().background(color.copy(alpha = bubbleAlpha)))
-            Column(Modifier.padding(start = 15.dp, end = 15.dp, top = 11.dp, bottom = 12.dp)) { content() }
-        }
-        return
-    }
-    if (hasImage) {
-        Box(
-            modifier = Modifier
-                .animateContentSize()
-                .clip(RoundedCornerShape(cornerRadius))
-                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-        ) {
-            AsyncImage(
-                model = imagePath,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize()
-            )
-            if (overlayEnabled) {
-                Box(
-                    modifier = Modifier
-                        .matchParentSize()
-                        .background(color.copy(alpha = bubbleAlpha))
-                )
-            }
-            Column(modifier = Modifier.padding(8.dp)) { content() }
-        }
-    } else {
-        Surface(
-            modifier = Modifier.animateContentSize(),
-            shape = RoundedCornerShape(cornerRadius),
-            color = color.copy(alpha = bubbleAlpha),
-            onClick = onClick ?: {},
-        ) {
-            Column(modifier = Modifier.padding(8.dp)) { content() }
-        }
-    }
-}
- 

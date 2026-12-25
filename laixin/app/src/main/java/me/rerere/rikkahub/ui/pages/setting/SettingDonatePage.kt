@@ -4,6 +4,7 @@
  */
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import android.content.ContentValues
 import android.content.Context
 import android.content.res.AssetManager
@@ -46,7 +47,6 @@ import kotlinx.coroutines.withContext
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.tide.TidePageTop
-import me.rerere.rikkahub.ui.tide.atSea
 
 // 资源只存在于作者本机的发布源集。普通源码构建不展示入口，更不回退到上游赞助链接。
 private const val ORIGINAL = "support/wechat.png"
@@ -103,7 +103,7 @@ fun SettingDonatePage() {
     Scaffold(
         containerColor = colors.background,
         topBar = {
-            if (atSea) TidePageTop(title)
+            if (LocalStyleTokens.current.framework.settings == me.rerere.rikkahub.ui.theme.SettingsLayout.ROWS) TidePageTop(title)
             else TopAppBar(title = { Text(title) }, navigationIcon = { BackButton() })
         },
     ) { padding ->

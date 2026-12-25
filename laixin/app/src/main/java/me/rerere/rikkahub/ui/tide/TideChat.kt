@@ -26,7 +26,7 @@ import me.rerere.rikkahub.ui.pages.setting.SettingVM
 import org.koin.androidx.compose.koinViewModel
 import kotlin.math.sin
 
-internal val LocalTideInput = compositionLocalOf<ChatInputState?> { null }
+
 internal val LocalTideThoughts = compositionLocalOf { true }
 internal val LocalTideUser = compositionLocalOf { false }
 internal val LocalTideStats = compositionLocalOf { false }

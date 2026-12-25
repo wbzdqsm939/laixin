@@ -255,12 +255,20 @@ class ConversationRepository(
         }
     }
 
+    internal suspend fun existingChatIds(): Set<String> = conversationDAO.getAllIds().toHashSet()
+
     /** Adds a complete import batch atomically, preserving existing conversation IDs. */
     suspend fun importConversations(conversations: List<Conversation>): List<Conversation> = withContext(Dispatchers.IO) {
         val inserted = mutableListOf<Conversation>()
         database.withTransaction {
+            val seenNodeIds = hashSetOf<String>()
             conversations.distinctBy { it.id }.forEach { conversation ->
                 if (!conversationDAO.existsById(conversation.id.toString())) {
+                    // The ordinary editor uses REPLACE for nodes. An additive import must not replace
+                    // an unrelated local node even when the incoming conversation ID is new.
+                    val nodeIds = conversation.messageNodes.map { it.id.toString() }
+                    require(nodeIds.all(seenNodeIds::add))
+                    nodeIds.chunked(400).forEach { ids -> check(messageNodeDAO.getNodesByIds(ids).isEmpty()) }
                     conversationDAO.insert(conversationToConversationEntity(conversation))
                     saveMessageNodes(conversation.id.toString(), conversation.messageNodes)
                     inserted += conversation

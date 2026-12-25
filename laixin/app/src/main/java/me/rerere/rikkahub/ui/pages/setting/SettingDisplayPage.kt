@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import me.rerere.rikkahub.ui.tide.*
 import androidx.compose.foundation.layout.Column
 
@@ -35,12 +36,12 @@ import me.rerere.rikkahub.utils.plus
 @Composable
 fun SettingDisplayPage() {
     val navController = LocalNavController.current
-    val coastal = atSea
+    val coastal = LocalStyleTokens.current.framework.hasIllustratedHome
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
         topBar = {
-            if (atSea) TidePageTop("显示设置") else LargeFlexibleTopAppBar(
+            if (LocalStyleTokens.current.framework.hasIllustratedHome) TidePageTop("显示设置") else LargeFlexibleTopAppBar(
                 title = {
                     Text(stringResource(R.string.setting_display_page_title))
                 },

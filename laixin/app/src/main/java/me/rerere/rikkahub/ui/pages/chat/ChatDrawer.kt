@@ -122,7 +122,7 @@ fun ChatDrawerContent(
     wide: Boolean = false,
     close: () -> Unit = {},
 ) {
-    val coastal = atSea
+    val coastal = LocalStyleTokens.current.framework.hasFolderOverview
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val toaster = LocalToaster.current

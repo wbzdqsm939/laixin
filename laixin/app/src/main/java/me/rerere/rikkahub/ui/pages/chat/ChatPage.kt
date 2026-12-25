@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.pages.chat
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import me.rerere.rikkahub.ui.tide.*
 import me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceBoolean
 import android.net.Uri
@@ -139,7 +140,7 @@ fun ChatPage(
     val inputState = vm.inputState
 
     // 初始化输入状态（处理传入的 files 和 text 参数）
-    val tideInput = atSea
+    val tideInput = LocalStyleTokens.current.framework.keepsDrafts
     LaunchedEffect(files, text, workTicket) {
         if (!vm.beginInput()) return@LaunchedEffect
         if (tideInput && text == null && files.isEmpty() && workTicket == null && !autoStartVoice) vm.restoreTideDraft()
@@ -290,13 +291,14 @@ private fun ChatPageContent(
     val toaster = LocalToaster.current
     var previewMode by rememberSaveable { mutableStateOf(false) }
     val hazeState = rememberHazeState()
-    val coastal = atSea
+    val coastal = LocalStyleTokens.current.framework.hasIllustratedHome
     val home = coastal && vm.conversationReady && !setting.init && conversation.messageNodes.isEmpty() &&
         errors.isEmpty() && loadingJob == null && !previewMode
     var tidePreview by androidx.compose.runtime.remember { mutableStateOf(false) }
-    val showThoughts = !coastal || rememberSharedPreferenceBoolean(SEA_THOUGHTS, true).value
-    val showUser = coastal && rememberSharedPreferenceBoolean(SEA_USER, false).value
-    val showStats = coastal && rememberSharedPreferenceBoolean(SEA_STATS, false).value
+    val reading = LocalStyleTokens.current.framework.readingLayout
+    val showThoughts = !reading || rememberSharedPreferenceBoolean(SEA_THOUGHTS, true).value
+    val showUser = reading && rememberSharedPreferenceBoolean(SEA_USER, false).value
+    val showStats = reading && rememberSharedPreferenceBoolean(SEA_STATS, false).value
     val voiceCall: () -> Unit = {
         val activeId = VoiceCallService.activeConversationId.value
         if (activeId == null || activeId == conversation.id.toString()) {
@@ -435,7 +437,7 @@ private fun ChatPageContent(
             containerColor = Color.Transparent,
         ) { innerPadding ->
             if (!home) androidx.compose.runtime.CompositionLocalProvider(
-                LocalTideInput provides if (coastal) inputState else null,
+                me.rerere.rikkahub.ui.components.message.LocalReplyInput provides inputState,
                 LocalTideThoughts provides showThoughts,
                 LocalTideUser provides showUser,
                 LocalTideStats provides showStats,
@@ -572,7 +574,7 @@ private fun TopBar(
         onUpdateTitle(it)
     }
 
-    if (atSea) TideChatBar(settings, conversation, bigScreen, previewMode,
+    if (LocalStyleTokens.current.framework.hasIllustratedHome) TideChatBar(settings, conversation, bigScreen, previewMode,
         drawer = { scope.launch { drawerState.open() } }, rename = { titleState.open(conversation.title) },
         call = onVoiceCall, options = onClickMenu, fresh = onNewChat)
     else TopAppBar(

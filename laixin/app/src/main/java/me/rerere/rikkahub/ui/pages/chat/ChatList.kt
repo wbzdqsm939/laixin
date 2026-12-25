@@ -329,7 +329,7 @@ private fun ChatListNormal(
         val tokens = LocalStyleTokens.current
         val device = androidx.compose.ui.platform.LocalConfiguration.current
         val metrics = TideMetrics(device.screenWidthDp.toFloat(), device.screenHeightDp.toFloat())
-        val coastal = tokens.coastalLayout
+        val coastal = tokens.framework.readingLayout
         LazyColumn(
             state = state,
             contentPadding = if (coastal) PaddingValues(
@@ -343,7 +343,7 @@ private fun ChatListNormal(
                 .hazeSource(state = hazeState)
                 .padding(top = innerPadding.calculateTopPadding()),
         ) {
-            if (displayNodes.isEmpty() && !loading && errors.isEmpty() && !coastal) {
+            if (displayNodes.isEmpty() && !loading && errors.isEmpty() && !tokens.framework.hasIllustratedHome) {
                 item(key = "empty_state") {
                     Column(
                         modifier = Modifier

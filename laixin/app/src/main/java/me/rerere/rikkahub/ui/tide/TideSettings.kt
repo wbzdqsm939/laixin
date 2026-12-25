@@ -77,7 +77,7 @@ internal fun TidePageTop(title: String) {
 @Composable
 internal fun TideMiniature(choice: UiStyle) {
     val c = MaterialTheme.colorScheme
-    val sea = choice == UiStyle.TIDE
+    val sea = choice.framework.hasIllustratedHome
     Box(Modifier.size(61.dp, 68.dp).clip(RoundedCornerShape(10.dp))
         .background(if (sea) c.surfaceContainer else c.surfaceContainerHighest)) {
         if (sea) {
@@ -183,6 +183,7 @@ internal fun TideAppearance(settings: Settings, vm: SettingVM) {
             }
             Text("切换风格不会改变你的配色、壁纸和聊天记录。", Modifier.padding(top = 12.dp),
                 style = lettering(12.4f), color = colors.onSurfaceVariant)
+            me.rerere.rikkahub.ui.pages.setting.BubblePicker(settings.displaySetting, vm)
             Section("显示模式")
             TideSegments(listOf("浅色", "深色", "跟随系统"), modes.indexOf(mode), listOf(Glyph.Sun, Glyph.Moon, Glyph.Phone)) {
                 mode = modes[it]

@@ -7,6 +7,15 @@
 package me.rerere.rikkahub.ui.components.message
 
 import me.rerere.rikkahub.ui.tide.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.graphics.vector.ImageVector
+import me.rerere.rikkahub.ui.theme.Feature
+import me.rerere.rikkahub.ui.theme.FeatureCatalog
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
+import me.rerere.rikkahub.ui.theme.MessageActionLayout
+import me.rerere.rikkahub.ui.hooks.ChatInputState
 
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
@@ -96,7 +105,7 @@ fun ColumnScope.ChatMessageActionButtons(
         }
     }
 
-    if (atSea) {
+    if (LocalStyleTokens.current.framework.messageActions == MessageActionLayout.COMPACT) {
         val c = MaterialTheme.colorScheme
         val mine = message.role == MessageRole.USER
         val small = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 350
@@ -260,6 +269,12 @@ fun ColumnScope.ChatMessageActionButtons(
     )
 }
 
+internal val LocalReplyInput = compositionLocalOf<ChatInputState?> { null }
+
+private data class ActionRow(
+    val title: String, val icon: ImageVector, val glyph: Glyph, val click: () -> Unit,
+)
+
 @Composable
 fun ChatMessageActionsSheet(
     message: UIMessage,
@@ -272,248 +287,15 @@ fun ChatMessageActionsSheet(
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
     onWebViewPreview: () -> Unit,
-    onTideTranslate: ((UIMessage, Locale) -> Unit)? = null,
-    onTideClear: (UIMessage) -> Unit = {},
-    onTideRegenerate: (() -> Unit)? = null,
+    onTranslate: ((UIMessage, Locale) -> Unit)? = null,
+    onClearTranslation: (UIMessage) -> Unit = {},
+    onRegenerate: (() -> Unit)? = null,
     onDismissRequest: () -> Unit
 ) {
-    if (atSea) {
-        TideMessageSheet(message, model, onDelete, onEdit, onShare, onFork, onSelectAndCopy, isFavorite,
-            onToggleFavorite, onWebViewPreview, onTideTranslate, onTideClear, onTideRegenerate, onDismissRequest)
-        return
-    }
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // Select and Copy
-            Card(
-                onClick = {
-                    onDismissRequest()
-                    onSelectAndCopy()
-                },
-                shape = MaterialTheme.shapes.medium
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.TextSelection,
-                        contentDescription = null,
-                        modifier = Modifier.padding(4.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.select_and_copy),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-            }
-
-            // WebView Preview (only show if message has text content)
-            val hasTextContent = message.parts.filterIsInstance<UIMessagePart.Text>()
-                .any { it.text.isNotBlank() }
-
-            if (hasTextContent) {
-                Card(
-                    onClick = {
-                        onDismissRequest()
-                        onWebViewPreview()
-                    },
-                    shape = MaterialTheme.shapes.medium
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier
-                            .padding(16.dp)
-                            .fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = HugeIcons.WebDesign01,
-                            contentDescription = null,
-                            modifier = Modifier.padding(4.dp)
-                        )
-                        Text(
-                            text = stringResource(R.string.render_with_webview),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                    }
-                }
-            }
-
-            // Edit
-            Card(
-                onClick = {
-                    onDismissRequest()
-                    onEdit()
-                },
-                shape = MaterialTheme.shapes.medium
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Edit01,
-                        contentDescription = null,
-                        modifier = Modifier.padding(4.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.edit),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-            }
-
-            // Share
-            Card(
-                onClick = {
-                    onDismissRequest()
-                    onShare()
-                },
-                shape = MaterialTheme.shapes.medium,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Share04,
-                        contentDescription = null,
-                        modifier = Modifier.padding(4.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.share),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-            }
-
-            // Create a Fork
-            Card(
-                onClick = {
-                    onDismissRequest()
-                    onFork()
-                },
-                shape = MaterialTheme.shapes.medium,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.GitFork,
-                        contentDescription = null,
-                        modifier = Modifier.padding(4.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.create_fork),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-            }
-
-            if (onToggleFavorite != null) {
-                Card(
-                    onClick = {
-                        onDismissRequest()
-                        onToggleFavorite()
-                    },
-                    shape = MaterialTheme.shapes.medium,
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        modifier = Modifier
-                            .padding(16.dp)
-                            .fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = HugeIcons.FavouriteCircle,
-                            contentDescription = null,
-                            modifier = Modifier.padding(4.dp)
-                        )
-                        Text(
-                            text = stringResource(
-                                if (isFavorite) R.string.chat_message_remove_favorite
-                                else R.string.chat_message_add_favorite
-                            ),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                    }
-                }
-            }
-
-            // Delete
-            Card(
-                onClick = {
-                    onDismissRequest()
-                    onDelete()
-                },
-                shape = MaterialTheme.shapes.medium,
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer
-                )
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .fillMaxWidth()
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Delete01,
-                        contentDescription = null,
-                        modifier = Modifier.padding(4.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.delete),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-            }
-
-            // Message Info
-            ProvideTextStyle(MaterialTheme.typography.labelSmall) {
-                Text(message.createdAt.toJavaLocalDateTime().toLocalString())
-                if (model != null) {
-                    Text(model.displayName)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TideMessageSheet(
-    message: UIMessage, model: Model?, delete: () -> Unit, edit: () -> Unit, share: () -> Unit,
-    fork: () -> Unit, select: () -> Unit, favorite: Boolean, toggle: (() -> Unit)?, web: () -> Unit,
-    translate: ((UIMessage, Locale) -> Unit)?, clear: (UIMessage) -> Unit,
-    regenerate: (() -> Unit)?, close: () -> Unit,
-) {
+    val layout = LocalStyleTokens.current.framework
+    val compact = layout.messageActions == MessageActionLayout.COMPACT
     val ctx = LocalContext.current
-    val input = LocalTideInput.current
+    val input = LocalReplyInput.current
     val display = LocalDisplaySettings.current
     val tts = LocalTTSState.current
     val speaking by tts.isSpeaking.collectAsState()
@@ -521,51 +303,86 @@ private fun TideMessageSheet(
     var language by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     val text = remember(message) { message.parts.filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }.trim() }
-    fun run(block: () -> Unit) { close(); block() }
+    fun finish(block: () -> Unit) { onDismissRequest(); block() }
     fun insert(quote: Boolean) {
         if (input == null || input.isEditing()) return
         if (quote) input.quotation = text.take(320).dropLastWhile { it.isHighSurrogate() }
         else input.appendText((if (input.isEmpty()) "" else "\n") + text)
-        close()
+        onDismissRequest()
     }
-    TideSheet("消息操作", close) {
-        TideRow(Glyph.Copy, "选取文字") { run(select) }
-        if (text.isNotBlank() && input != null && !input.isEditing()) {
-            TideRow(Glyph.Bubble, "引用回复") { insert(true) }
-            TideRow(Glyph.Pen, "填入草稿") { insert(false) }
+    val entries = mutableListOf<Feature<ActionRow>>()
+    fun action(id: String, label: String, icon: ImageVector, glyph: Glyph, enabled: Boolean = true, click: () -> Unit) {
+        entries += Feature(id, ActionRow(label, icon, glyph, click), enabled)
+    }
+    val canInsert = text.isNotBlank() && input != null && !input.isEditing()
+    action("select", if (compact) "选取文字" else stringResource(R.string.select_and_copy),
+        HugeIcons.TextSelection, Glyph.Copy) { finish(onSelectAndCopy) }
+    action("web", if (compact) "网页预览" else stringResource(R.string.render_with_webview),
+        HugeIcons.WebDesign01, Glyph.File, text.isNotBlank()) { finish(onWebViewPreview) }
+    action("quote", "引用回复", HugeIcons.TextSelection, Glyph.Bubble, canInsert) { insert(true) }
+    action("draft", "填入草稿", HugeIcons.Edit01, Glyph.Pen, canInsert) { insert(false) }
+    action("edit", stringResource(R.string.edit), HugeIcons.Edit01, Glyph.Pen) { finish(onEdit) }
+    action("share", stringResource(R.string.share), HugeIcons.Share04, Glyph.Send) { finish(onShare) }
+    action("fork", stringResource(R.string.create_fork), HugeIcons.GitFork, Glyph.Dots) { finish(onFork) }
+    if (onToggleFavorite != null) {
+        val title = if (compact) (if (isFavorite) "取消珍藏" else "珍藏")
+            else stringResource(if (isFavorite) R.string.chat_message_remove_favorite else R.string.chat_message_add_favorite)
+        action("favorite", title, HugeIcons.FavouriteCircle, Glyph.Mark) { finish(onToggleFavorite) }
+    }
+    // These live on the standard action bar; the compact layout moves them into the sheet.
+    if (compact && message.role == MessageRole.ASSISTANT) {
+        action("speak", if (speaking) "停止朗读" else "朗读", HugeIcons.VolumeHigh, Glyph.Wave) {
+            if (!available) android.widget.Toast.makeText(ctx, "请先配置朗读服务", 0).show()
+            else finish {
+                if (speaking) tts.stop() else {
+                    val all = message.toText()
+                    tts.speak(if (display.ttsOnlyReadQuoted) all.extractQuotedContentAsText() ?: all else all)
+                }
+            }
         }
-        if (toggle != null) TideRow(Glyph.Mark, if (favorite) "取消珍藏" else "珍藏") { run(toggle) }
-        if (message.role == MessageRole.ASSISTANT) {
-            TideRow(Glyph.Wave, if (speaking) "停止朗读" else "朗读") {
-                if (!available) android.widget.Toast.makeText(ctx, "请先配置朗读服务", 0).show()
-                else run {
-                    if (speaking) tts.stop() else {
-                        val all = message.toText()
-                        tts.speak(if (display.ttsOnlyReadQuoted) all.extractQuotedContentAsText() ?: all else all)
+        action("translate", stringResource(R.string.translate), HugeIcons.Translate, Glyph.Globe,
+            onTranslate != null) { language = true }
+    } else if (compact && onRegenerate != null) {
+        action("retry", stringResource(R.string.regenerate), HugeIcons.Refresh03, Glyph.Retry) { confirm = true }
+    }
+    action("delete", stringResource(R.string.delete), HugeIcons.Delete01, Glyph.Close) { finish(onDelete) }
+    val rows = FeatureCatalog(entries).arrange(layout.actionOrder).ordered
+    val time = message.createdAt.toJavaLocalDateTime().toLocalString()
+    if (compact) {
+        TideSheet("消息操作", onDismissRequest) {
+            rows.forEach { (_, row) -> TideRow(row.glyph, row.title, action = row.click) }
+            Text(time + (model?.let { " · ${it.displayName}" } ?: ""),
+                style = lettering(12f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            androidx.compose.runtime.CompositionLocalProvider(LocalTideStats provides true) { ChatMessageNerdLine(message) }
+        }
+    } else ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            rows.forEach { (id, row) ->
+                Card(onClick = row.click, shape = MaterialTheme.shapes.medium,
+                    colors = if (id == "delete") CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                        else CardDefaults.cardColors()) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                        Icon(row.icon, null, Modifier.padding(4.dp))
+                        Text(row.title, style = MaterialTheme.typography.titleMedium)
                     }
                 }
             }
-            if (translate != null) TideRow(Glyph.Globe, "翻译") { language = true }
-        } else if (regenerate != null) {
-            TideRow(Glyph.Retry, "重新生成") { confirm = true }
-        }
-        TideRow(Glyph.Pen, "编辑") { run(edit) }
-        TideRow(Glyph.Send, "分享") { run(share) }
-        TideRow(Glyph.Dots, "创建分支") { run(fork) }
-        if (text.isNotBlank()) TideRow(Glyph.File, "网页预览") { run(web) }
-        TideRow(Glyph.Close, "删除") { run(delete) }
-        Text(message.createdAt.toJavaLocalDateTime().toLocalString() + (model?.let { " · ${it.displayName}" } ?: ""),
-            style = lettering(12f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        androidx.compose.runtime.CompositionLocalProvider(LocalTideStats provides true) {
-            ChatMessageNerdLine(message)
+            ProvideTextStyle(MaterialTheme.typography.labelSmall) {
+                Text(time)
+                if (model != null) Text(model.displayName)
+            }
         }
     }
-    if (language && translate != null) LanguageSelectionDialog(
-        onLanguageSelected = { locale -> run { translate(message, locale) } },
-        onClearTranslation = { run { clear(message) } }, onDismissRequest = { language = false },
+    if (language && onTranslate != null) LanguageSelectionDialog(
+        onLanguageSelected = { locale -> finish { onTranslate(message, locale) } },
+        onClearTranslation = { finish { onClearTranslation(message) } }, onDismissRequest = { language = false },
     )
     RikkaConfirmDialog(show = confirm, title = stringResource(R.string.regenerate),
         confirmText = stringResource(R.string.confirm), dismissText = stringResource(R.string.cancel),
-        onConfirm = { run { regenerate?.invoke() } }, onDismiss = { confirm = false },
+        onConfirm = { finish { onRegenerate?.invoke() } }, onDismiss = { confirm = false },
         text = { Text(stringResource(R.string.regenerate_confirm_message)) })
 }

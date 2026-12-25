@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.components.message
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import me.rerere.rikkahub.ui.tide.*
 
 import androidx.compose.ui.draw.clip
@@ -82,7 +83,7 @@ fun ChatMessageUserAvatar(
 ) {
     val settings = LocalSettings.current
     if (message.role == MessageRole.USER && !message.parts.isEmptyUIMessage() &&
-        (if (atSea) LocalTideUser.current else settings.displaySetting.showUserAvatar)) {
+        (if (LocalStyleTokens.current.framework.readingLayout) LocalTideUser.current else settings.displaySetting.showUserAvatar)) {
         Row(
             modifier = modifier.padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -137,7 +138,7 @@ fun ChatMessageAssistantAvatar(
     val settings = LocalSettings.current
     val showIcon = settings.displaySetting.showModelIcon
     val useAssistantAvatar = assistant?.useAssistantAvatar == true
-    if (atSea && message.role == MessageRole.ASSISTANT) {
+    if (LocalStyleTokens.current.framework.readingLayout && message.role == MessageRole.ASSISTANT) {
         val display = settings.displaySetting
         val name = assistant?.name?.takeIf { it.isNotBlank() } ?: model?.displayName ?: "来信"
         Row(modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,

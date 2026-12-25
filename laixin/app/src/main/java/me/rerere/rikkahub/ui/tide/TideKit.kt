@@ -28,7 +28,7 @@ import me.rerere.rikkahub.ui.theme.PresetTheme
 import me.rerere.rikkahub.ui.theme.inkDarkColorScheme
 import me.rerere.rikkahub.ui.theme.inkLightColorScheme
 
-internal val atSea: Boolean @Composable get() = LocalStyleTokens.current.coastalLayout
+
 internal const val SEA_VISIBLE = "tide_show_sea"
 internal const val SEA_RECENT = "tide_show_recent"
 internal const val SEA_THOUGHTS = "tide_show_reasoning"

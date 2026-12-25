@@ -6,6 +6,7 @@
 
 package me.rerere.rikkahub.ui.pages.setting
 
+import me.rerere.rikkahub.ui.theme.LocalStyleTokens
 import me.rerere.rikkahub.ui.tide.*
 
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -60,7 +61,7 @@ fun SettingDisplayMessagePage(vm: SettingVM = koinViewModel()) {
     val settings by vm.settings.collectAsStateWithLifecycle()
     var displaySetting by remember(settings) { mutableStateOf(settings.displaySetting) }
     val context = LocalContext.current
-    val tide = atSea
+    val tide = LocalStyleTokens.current.framework.readingLayout
     var tideUser by me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceBoolean(SEA_USER, false)
     var tideStats by me.rerere.rikkahub.ui.hooks.rememberSharedPreferenceBoolean(SEA_STATS, false)
 

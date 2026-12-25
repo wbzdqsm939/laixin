@@ -160,12 +160,18 @@ class BackupVM(
         )
     }
 
+    internal suspend fun previewNewChats(payload: OtherAppChatPayload): OtherAppChatPayload =
+        payload.newOnly(conversationRepository.existingChatIds())
+
     suspend fun importOtherAppChats(payload: OtherAppChatPayload): OtherAppChatPayload =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val state = settings.value
+            check(!state.init && state.assistants.any { it.id == state.assistantId })
+            check(payload.conversations.all { it.assistantId == state.assistantId })
             val inserted = conversationRepository.importConversations(payload.conversations)
             payload.copy(
                 conversations = inserted,
-                skippedExistingConversations = payload.conversations.size - inserted.size,
+                skippedExistingConversations = payload.skippedExistingConversations + payload.conversations.size - inserted.size,
             )
         }
 

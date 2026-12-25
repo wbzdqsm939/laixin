@@ -25,11 +25,12 @@ internal data class StyleTokens(
     val drawerGutter: Dp,
     val inputCorner: Dp,
     val actionPanelGap: Dp,
-    val layeredInput: Boolean,
+
     val tonalNavigation: Boolean,
     val expressiveHeadings: Boolean,
-    val coastalLayout: Boolean = false,
+    val framework: StyleFramework,
 ) {
+    val layeredInput get() = framework.isLayeredInput
     val composerShape = RoundedCornerShape(inputCorner)
     val panelShape = RoundedCornerShape(groupCorner)
 }
@@ -41,7 +42,8 @@ private val minimal by lazy {
         groupCorner = 18.dp, innerCorner = 0.dp, rowGap = 0.dp,
         chatGutter = 14.dp, messageGap = 18.dp, drawerGutter = 12.dp,
         inputCorner = 22.dp, actionPanelGap = 6.dp,
-        layeredInput = false, tonalNavigation = false, expressiveHeadings = false,
+        tonalNavigation = false, expressiveHeadings = false,
+        framework = UiStyle.MINIMAL.framework,
     )
 }
 private val classic by lazy {
@@ -51,7 +53,8 @@ private val classic by lazy {
         groupCorner = 22.dp, innerCorner = 5.dp, rowGap = 2.dp,
         chatGutter = 8.dp, messageGap = 12.dp, drawerGutter = 8.dp,
         inputCorner = 28.dp, actionPanelGap = 12.dp,
-        layeredInput = true, tonalNavigation = true, expressiveHeadings = true,
+        tonalNavigation = true, expressiveHeadings = true,
+        framework = UiStyle.CLASSIC.framework,
     )
 }
 
@@ -60,7 +63,7 @@ private val coastal by lazy {
         typography = me.rerere.rikkahub.ui.tide.tideTypography,
         pageGutter = 19.dp, sectionGap = 12.dp, groupCorner = 19.dp,
         chatGutter = 14.dp, messageGap = 26.dp, drawerGutter = 15.dp,
-        inputCorner = 23.dp, actionPanelGap = 8.dp, coastalLayout = true,
+        inputCorner = 23.dp, actionPanelGap = 8.dp, framework = UiStyle.TIDE.framework,
     )
 }
 

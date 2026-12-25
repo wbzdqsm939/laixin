@@ -15,7 +15,8 @@ import publish as r
 class FakeHub:
     def __init__(self, plan):
         self.plan = plan
-        self.repo = {'full_name': r.REPO, 'private': True, 'visibility': 'private', 'permissions': {'push': True}}
+        self.repo = {'full_name': r.REPO, 'id': r.REPO_ID, 'default_branch': 'main',
+                     'private': True, 'visibility': 'private', 'permissions': {'push': True}}
         self.record = None
         self.data = b''
         self.tag_sha = None
@@ -48,7 +49,8 @@ class FakeHub:
             self.events.append('download')
             download.write_bytes(b'x' * len(self.data) if self.corrupt else self.data)
             if self.drift:
-                self.repo['private'] = False
+                self.repo['private'] = not self.repo['private']
+                self.repo['visibility'] = 'private' if self.repo['private'] else 'public'
             return
         elif path == '/releases/42' and method == 'PATCH':
             assert self.record['draft'] and payload == {'draft': False}
@@ -73,7 +75,56 @@ class ReleaseTest(unittest.TestCase):
 
     def run_release(self):
         with contextlib.redirect_stdout(io.StringIO()), patch.object(r, 'local', return_value=''):
-            r.publish(self.gh, self.plan, self.apk, self.temp)
+            return r.publish(self.gh, self.plan, self.apk, self.temp)
+
+    def public_fixture(self):
+        self.plan = dataclasses.replace(self.plan, visibility='public')
+        self.gh = FakeHub(self.plan)
+        self.gh.repo.update(private=False, visibility='public')
+
+    def test_public_publish_and_read_only_retry(self):
+        self.public_fixture()
+        result = self.run_release()
+        self.assertIs(result['private'], False)
+        self.assertEqual(result['download_sha256'], self.plan.digest)
+        self.assertEqual(self.gh.events, ['draft', 'upload', 'download', 'publish'])
+        self.gh.events.clear()
+        self.assertEqual(result, self.run_release())
+        self.assertEqual(self.gh.events, ['download'])
+
+    def test_public_target_mismatch_blocks_any_write(self):
+        for override in ({'id': r.REPO_ID + 1}, {'full_name': 'someone/laixin'}, {'disabled': True},
+                         {'private': True, 'visibility': 'private'}, {'visibility': None}, {'private': True},
+                         {'default_branch': 'other'}, {'permissions': {'push': False}}, {'archived': True}):
+            with self.subTest(override=override):
+                self.public_fixture()
+                self.gh.repo.update(override)
+                with self.assertRaises(r.Stop):
+                    self.run_release()
+                self.assertEqual(self.gh.events, [])
+
+    def test_legacy_manifest_never_publishes_publicly(self):
+        self.gh.repo.update(private=False, visibility='public')
+        with self.assertRaises(r.Stop):
+            self.run_release()
+        self.assertEqual(self.gh.events, [])
+
+    def test_public_to_private_during_download_leaves_draft(self):
+        self.public_fixture()
+        self.gh.drift = True
+        with self.assertRaises(r.Stop):
+            self.run_release()
+        self.assertTrue(self.gh.record['draft'])
+        self.assertEqual(self.gh.events, ['draft', 'upload', 'download'])
+
+    def test_wrong_cli_scope_rejected_before_login(self):
+        for version, flags in [('2.5.15', []), ('2.5.14', ['--public'])]:
+            plan = r.Plan.read(version)
+            argv = ['publish.py', version, plan.filename, '--publish', *flags]
+            with self.subTest(version=version), patch.object(r.sys, 'argv', argv), patch.object(r, 'GitHub') as gh:
+                with self.assertRaisesRegex(r.Stop, '--public'):
+                    r.main()
+                gh.assert_not_called()
 
     def test_first_publish(self):
         self.run_release()

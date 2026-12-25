@@ -17,6 +17,7 @@ from zipfile import ZipFile, BadZipFile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 REPO = 'wbzdqsm939/laixin'
+REPO_ID = 1497314790  # GitHub 仓库 ID，防止同名重建或转移后误发。
 BASE = 'https://github.com/' + REPO
 APP = 'io.github.wbzdqsm939.inkwell'
 # 公开证书指纹，不读取签名库、密码或私钥。
@@ -53,6 +54,11 @@ class Plan:
     size: int
     digest: str
     notes: str
+    visibility: str = 'private'  # 历史清单仅允许私有发布。
+
+    @property
+    def scope(self):
+        return '公开' if self.visibility == 'public' else '私有'
 
     @property
     def tag(self):
@@ -74,6 +80,8 @@ class Plan:
         require(data['version'] == version and re.fullmatch('[a-f0-9]{40}', source)
                 and re.fullmatch('[a-f0-9]{64}', digest) and type(data['code']) is int
                 and type(data['bytes']) is int and data['bytes'] > 0, '验收清单不完整。')
+        visibility = data.get('visibility', 'private')
+        require(visibility in ('private', 'public'), '清单中的仓库可见性无效。')
         changes = data['changes']
         require(isinstance(changes, list) and changes and all(isinstance(x, str) and x.strip() for x in changes),
                 '缺少更新说明。')
@@ -86,7 +94,7 @@ class Plan:
             f'[对应源码]({BASE}/tree/{source}/laixin) · [许可说明]({BASE}/blob/{source}/laixin/LICENSE)', '',
             '来信继承自橘瓣（OrangeChat），源自 RikkaHub。感谢上游作者与贡献者。',
         ])
-        return cls(version, data['code'], source, data['bytes'], digest, notes)
+        return cls(version, data['code'], source, data['bytes'], digest, notes, visibility=visibility)
 
 
 def check_bytes(plan, path):
@@ -180,12 +188,20 @@ class GitHub:
             time.sleep(2 ** turn)
 
 
-def check_repo(gh):
+def check_target(repo, plan):
+    require(repo.get('full_name', '').lower() == REPO and repo.get('id') == REPO_ID,
+            'GitHub 仓库名称或 ID 不匹配，请核对发布目标。')
+    require(repo.get('default_branch') == 'main', '目标仓库默认分支不是 main。')
+    require(plan.visibility in ('private', 'public') and repo.get('visibility') == plan.visibility
+            and repo.get('private') is (plan.visibility == 'private'),
+            f'仓库可见性与本版清单不符：本版只允许发布到{plan.scope}仓库。')
+    require(not repo.get('archived') and not repo.get('disabled'), '目标仓库已归档或停用。')
+
+
+def check_repo(gh, plan):
     repo = gh.api()
-    require(repo['full_name'].lower() == REPO and repo['private'] is True
-            and repo.get('visibility', 'private') == 'private', '目标不匹配或仓库不是私有，停止。')
-    require(repo.get('permissions', {}).get('push') is True and not repo.get('archived'),
-            '仓库只读或当前账户无写入权限。')
+    check_target(repo, plan)
+    require(repo.get('permissions', {}).get('push') is True, '当前 GitHub 账户无写入权限。')
 
 
 def check_tag(gh, plan, must_exist=False):
@@ -230,14 +246,15 @@ def check_release(plan, rel, draft, asset_required=False):
 
 
 def publish(gh, plan, apk, temp):
-    check_repo(gh)
+    check_repo(gh, plan)
     main = gh.api('/git/ref/heads/main')['object']['sha']
     require(re.fullmatch('[a-f0-9]{40}', main), '无法验证主分支。')
     local('git', 'merge-base', '--is-ancestor', plan.source, main)
     check_tag(gh, plan)
     rel = find_release(gh, plan)
     if rel is None:
-        print('创建私有仓库中的发行草稿…', flush=True)
+        check_repo(gh, plan)
+        print(f'在{plan.scope}仓库中创建发行草稿…', flush=True)
         rel = gh.api('/releases', method='POST', payload={
             'tag_name': plan.tag, 'target_commitish': plan.source, 'name': plan.title,
             'body': plan.notes, 'draft': True, 'prerelease': False,
@@ -249,7 +266,7 @@ def publish(gh, plan, apk, temp):
     rid = rel['id']
     path = f'/releases/{rid}'
     if asset is None:
-        check_repo(gh)
+        check_repo(gh, plan)
         require(check_release(plan, gh.api(path), True) is None, '草稿刚刚被修改，请重试。')
         check_bytes(plan, apk)
         print('上传已签名原包到草稿，请保持网络连接…', flush=True)
@@ -262,25 +279,25 @@ def publish(gh, plan, apk, temp):
     gh.api(f"/releases/assets/{asset['id']}", download=copy)
     check_bytes(plan, copy)
     if draft:
-        check_repo(gh)
+        check_repo(gh, plan)
         check_tag(gh, plan)
         latest = gh.api(path)
         require(latest['id'] == rid and check_release(plan, latest, True, True)['id'] == asset['id'],
                 '回读期间草稿已被改动，停止。')
-        print('回读一致，正在发布至私有仓库…', flush=True)
+        print(f'回读一致，正在发布至{plan.scope}仓库…', flush=True)
         gh.api(path, method='PATCH', payload={'draft': False})
     final = gh.api('/releases/tags/' + plan.tag)
     current = check_release(plan, final, False, True)
     require(final['id'] == rid and current['id'] == asset['id'], '发布后的附件 ID 不符。')
     check_tag(gh, plan, must_exist=True)
-    check_repo(gh)
+    check_repo(gh, plan)
     require(current['browser_download_url'] == f'{BASE}/releases/download/{plan.tag}/{plan.filename}',
             '下载地址与计划不符。')
     url = f'{BASE}/releases/tag/{plan.tag}'
-    print('已核验发行记录与原包，仓库仍为私有。')
+    print(f'已核验发行记录与原包，仓库为{plan.scope}。')
     print(url)
     print(current['browser_download_url'])
-    return {'repository': REPO, 'private': True, 'release': rid, 'tag': plan.tag,
+    return {'repository': REPO, 'private': plan.visibility == 'private', 'release': rid, 'tag': plan.tag,
             'source': plan.source, 'published_at': final.get('published_at'),
             'asset': current['id'], 'filename': current['name'], 'bytes': current['size'],
             'download_sha256': sha256(copy), 'release_url': url, 'apk_url': current['browser_download_url']}
@@ -290,13 +307,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('version')
     parser.add_argument('apk', type=Path)
-    parser.add_argument('--publish', action='store_true', help='核验后发布到指定私有仓库；默认不联网')
+    parser.add_argument('--publish', action='store_true', help='核验后按清单发布；默认不联网')
+    parser.add_argument('--public', action='store_true', help='明确发布公开版；不会修改仓库可见性')
     parser.add_argument('--notes', action='store_true', help='同时预览发布说明')
     parser.add_argument('--receipt', action='store_true', help='核验成功后在原包旁另存发行回执')
     args = parser.parse_args()
     plan = Plan.read(args.version)
+    if args.publish or args.public:
+        require(args.public == (plan.visibility == 'public'),
+                '公开清单发布须指定 --public，私有清单不得指定 --public。')
     require(args.apk.name == plan.filename, '请选择对应版本、名称未修改的验收原包。')
     check_local(plan, args.apk.resolve())
+    print(f'发布目标：{REPO} · {plan.scope}仓库 · {plan.tag}', flush=True)
     if args.notes:
         print(plan.notes)
     if not args.publish:

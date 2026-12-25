@@ -1,6 +1,7 @@
 {
   "version": "2.5.15",
   "code": 198,
+  "visibility": "public",
   "source": "fc8b4adf00b925bcd0781f61bbdb44bc612a25ac",
   "bytes": 82494209,
   "sha256": "16e0e33845b80baccb0354d0d10046d7f189f95231f783c2f15b14752313ebde",

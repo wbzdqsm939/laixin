@@ -1,8 +1,4 @@
-/*
- * 来信（OrangeChat fork）
- * 节日提醒：仅当今天或明天是节日时，在最后一条用户消息末尾追加「今天是X」/「明天是X」。
- * 与「追加时间」互不影响；同时开启时顺序为正文、追加时间、节日提醒。
- */
+/* 来信：节日仅进入系统提示，逐条时间仍由独立的转换器处理。 */
 
 package me.rerere.rikkahub.data.ai.transformers
 
@@ -79,34 +75,25 @@ object HolidayReminderTransformer : InputMessageTransformer {
         if (!ctx.assistant.holidayReminder) return messages
         val today = LocalDate.now(ZoneId.systemDefault())
         val text = buildFestivalText(today) ?: return messages
-        return appendFestivalToLastUserMessage(
-            messages = messages,
-            text = text,
-            sourceUserMessageIds = ctx.sourceUserMessageIds,
-        )
+        return withFestivalSystemHint(messages, text, ctx.sourceUserMessageIds)
     }
 }
 
-/** 只改最后一条真实用户消息的末尾，不动 system prompt、不改已保存的消息。 */
-internal fun appendFestivalToLastUserMessage(
+// Keep this in the leading system turn: some providers only read the first system message.
+internal fun withFestivalSystemHint(
     messages: List<UIMessage>,
     text: String,
     sourceUserMessageIds: Set<kotlin.uuid.Uuid>?,
 ): List<UIMessage> {
-    val index = messages.indexOfLast { message ->
-        message.role == MessageRole.USER &&
-            (sourceUserMessageIds == null || message.id in sourceUserMessageIds)
-    }
-    if (index < 0) return messages
-    val message = messages[index]
-    val updatedParts = message.parts.toMutableList()
-    val lastPart = updatedParts.lastOrNull()
-    if (lastPart is UIMessagePart.Text) {
-        updatedParts[updatedParts.lastIndex] = lastPart.copy(text = lastPart.text + "\n\n" + text)
-    } else {
-        updatedParts.add(UIMessagePart.Text(text))
-    }
-    val result = messages.toMutableList()
-    result[index] = message.copy(parts = updatedParts)
-    return result
+    if (text.isBlank() || messages.none {
+            it.role == MessageRole.USER && (sourceUserMessageIds == null || it.id in sourceUserMessageIds)
+        }) return messages
+    val hint = "【系统提示：$text】"
+    val first = messages.first()
+    if (first.role != MessageRole.SYSTEM) return listOf(UIMessage.system(hint)) + messages
+    val tail = first.parts.lastOrNull() as? UIMessagePart.Text
+    if (tail?.text?.trimEnd()?.endsWith(hint) == true) return messages
+    val parts = if (tail == null) first.parts + UIMessagePart.Text(hint)
+    else first.parts.dropLast(1) + tail.copy(text = tail.text + "\n\n" + hint)
+    return listOf(first.copy(parts = parts)) + messages.drop(1)
 }

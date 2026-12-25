@@ -57,6 +57,7 @@ data class OtherAppChatPayload(
     val skippedMessages: Int = 0,
     val alternatives: Int = 0,
     val skippedExistingConversations: Int = 0,
+    val kelivoSnapshot: Boolean = false,
 ) {
     val nodeCount: Int get() = conversations.sumOf { it.messageNodes.size }
     val messageCount: Int get() = conversations.sumOf { conversation -> conversation.messageNodes.sumOf { it.messages.size } }
@@ -82,19 +83,35 @@ object OtherAppChatImporter {
         require(workDir.isDirectory || workDir.mkdirs())
         val kept = mutableSetOf<String>()
         val targets = when (type) {
-            OtherAppBackupType.KELIVO -> setOf("chats.json")
+            OtherAppBackupType.KELIVO -> setOf("chats.json", "database/kelivo.db", "manifest.json")
             OtherAppBackupType.OPERIT1_ROOM -> setOf("app_database", "app_database-wal", "app_database-shm")
             OtherAppBackupType.OPERIT2_SNAPSHOT -> setOf("payload/runtime/data/database/operit2.sqlite")
             OtherAppBackupType.RIKKAHUB -> setOf("rikka_hub.db", "rikka_hub-wal", "rikka_hub-shm")
         }
         // Use the ZIP central directory to extract only the known chat payload. The Operit 2
         // snapshot's bundled model catalogue and workspace are skipped without decompression.
+        if (type == OtherAppBackupType.KELIVO) {
+            // The source DB may also contain credentials. Keep extracted files private and short-lived.
+            val temp = java.nio.file.Files.createTempDirectory(workDir.toPath(), "kelivo-").toFile()
+            try {
+                scanZip(channel, archiveSize, targets, temp, type, kept)
+                val legacy = "chats.json" in kept
+                val snapshot = "database/kelivo.db" in kept
+                require(!(legacy && snapshot)) { "备份包含两套聊天数据，请选择单一版本的备份" }
+                if (legacy) return parseKelivo(File(temp, "kelivo_chats.json"), assistantId)
+                require(snapshot && "manifest.json" in kept) { "找不到 Kelivo 聊天数据或快照清单" }
+                val manifest = JsonInstant.parseToJsonElement(File(temp, "kelivo_manifest.json").readText()).jsonObject
+                require(manifest.string("format") == "kelivo-backup" && manifest.int("formatVersion") == 2 &&
+                    manifest.string("payloadKind") == "sqlite") { "不支持此 Kelivo 快照格式" }
+                require(manifest.string("includeChats") != "false") { "这份 Kelivo 快照未包含聊天记录" }
+                return readDatabase(File(temp, "kelivo.sqlite")) { db -> parseKelivoSnapshot(db, assistantId) }
+            } finally {
+                temp.deleteRecursively()
+            }
+        }
         scanZip(channel, archiveSize, targets, workDir, type, kept)
         return when (type) {
-            OtherAppBackupType.KELIVO -> {
-                require("chats.json" in kept) { "Kelivo chats.json not found" }
-                parseKelivo(File(workDir, "kelivo_chats.json"), assistantId)
-            }
+            OtherAppBackupType.KELIVO -> error("Kelivo handled separately")
             OtherAppBackupType.OPERIT1_ROOM -> {
                 require("app_database" in kept) { "Operit 1 Room database not found" }
                 parseRoom(File(workDir, "operit1.sqlite"), assistantId, type)
@@ -121,27 +138,40 @@ object OtherAppChatImporter {
             val eocdOffset = length - searchSize + eocdIndex
             val disk = getShort(tail, eocdIndex + 4)
             val directoryDisk = getShort(tail, eocdIndex + 6)
-            require(disk == 0 && directoryDisk == 0) { "Multi-disk ZIP is unsupported" }
-            var count = getShort(tail, eocdIndex + 10).toLong()
-            var directorySize = getIntUnsigned(tail, eocdIndex + 12)
-            var directoryOffset = getIntUnsigned(tail, eocdIndex + 16)
-            if (count == 0xffffL || directorySize == 0xffff_ffffL || directoryOffset == 0xffff_ffffL) {
-                require(eocdOffset >= 20) { "ZIP64 locator missing" }
-                val locator = readAt(channel, eocdOffset - 20, 20)
-                require(getInt(locator, 0) == 0x07064b50 && getInt(locator, 4) == 0 && getInt(locator, 16) == 1) {
-                    "Invalid ZIP64 locator"
-                }
-                val zip64Offset = getLong(locator, 8)
-                val zip64 = readAt(channel, zip64Offset, 56)
-                require(getInt(zip64, 0) == 0x06064b50) { "Invalid ZIP64 directory" }
-                require(getInt(zip64, 16) == 0 && getInt(zip64, 20) == 0) { "Multi-disk ZIP64 is unsupported" }
-                count = getLong(zip64, 32)
-                directorySize = getLong(zip64, 40)
-                directoryOffset = getLong(zip64, 48)
+            // Some ZIP64 writers (including Kelivo) use a sentinel for the directory disk
+        // even on a single volume. Resolve the locator before checking volume numbers.
+        val diskCount = getShort(tail, eocdIndex + 8).toLong()
+        var count = getShort(tail, eocdIndex + 10).toLong()
+        var directorySize = getIntUnsigned(tail, eocdIndex + 12)
+        var directoryOffset = getIntUnsigned(tail, eocdIndex + 16)
+        var directoryLimit = eocdOffset
+        if (disk == 0xffff || directoryDisk == 0xffff || diskCount == 0xffffL ||
+            count == 0xffffL || directorySize == 0xffff_ffffL || directoryOffset == 0xffff_ffffL) {
+            require(eocdOffset >= 20) { "ZIP64 locator missing" }
+            val locator = readAt(channel, eocdOffset - 20, 20)
+            require(getInt(locator, 0) == 0x07064b50 && getInt(locator, 4) == 0 && getInt(locator, 16) == 1) {
+                "Invalid ZIP64 locator"
             }
-            require(count in 1..MAX_ENTRIES.toLong()) { "ZIP contains too many entries or no files" }
-            require(directoryOffset >= 0 && directorySize >= 0 && directoryOffset <= length - directorySize)
-            var position = directoryOffset
+            val zip64Offset = getLong(locator, 8)
+            require(zip64Offset >= 0 && zip64Offset <= eocdOffset - 76) { "Invalid ZIP64 offset" }
+            val zip64 = readAt(channel, zip64Offset, 56)
+            require(getInt(zip64, 0) == 0x06064b50 && getLong(zip64, 4) == eocdOffset - 32 - zip64Offset) {
+                "Invalid ZIP64 directory"
+            }
+            require((disk == 0 || disk == 0xffff) && (directoryDisk == 0 || directoryDisk == 0xffff) &&
+                getInt(zip64, 16) == 0 && getInt(zip64, 20) == 0 && getLong(zip64, 24) == getLong(zip64, 32)) {
+                "Multi-disk ZIP64 is unsupported"
+            }
+            count = getLong(zip64, 32)
+            directorySize = getLong(zip64, 40)
+            directoryOffset = getLong(zip64, 48)
+            directoryLimit = zip64Offset
+        } else {
+            require(disk == 0 && directoryDisk == 0 && diskCount == count) { "Multi-disk ZIP is unsupported" }
+        }
+        require(count in 1..MAX_ENTRIES.toLong()) { "ZIP contains too many entries or no files" }
+        require(directoryOffset >= 0 && directorySize >= 0 && directoryOffset <= directoryLimit - directorySize)
+        var position = directoryOffset
             var scanned = 0
             while (position < directoryOffset + directorySize) {
                 require(++scanned <= MAX_ENTRIES)
@@ -183,7 +213,10 @@ object OtherAppChatImporter {
                     require(kept.add(name)) { "Duplicate chat data entry" }
                     require(flags and 1 == 0) { "Encrypted chat data is unsupported" }
                     require(method == 0 || method == 8) { "Unsupported ZIP compression method" }
-                    require(size in 0..MAX_CHAT_ENTRY_BYTES) { "Chat data entry is too large" }
+                    if (type == OtherAppBackupType.KELIVO && name == "manifest.json") {
+                    require(size <= 4L * 1024 * 1024) { "Kelivo 备份清单过大" }
+                }
+                require(size in 0..MAX_CHAT_ENTRY_BYTES) { "Chat data entry is too large" }
                     val local = readAt(channel, localOffset, 30)
                     require(getInt(local, 0) == 0x04034b50) { "Invalid local ZIP header" }
                     require(getShort(local, 8) == method && getShort(local, 6) and 1 == 0)
@@ -262,7 +295,11 @@ object OtherAppChatImporter {
         ByteBuffer.wrap(bytes, offset, 8).order(ByteOrder.LITTLE_ENDIAN).long
 
     private fun fixedName(type: OtherAppBackupType, entry: String): String = when (type) {
-        OtherAppBackupType.KELIVO -> "kelivo_chats.json"
+        OtherAppBackupType.KELIVO -> when (entry) {
+            "database/kelivo.db" -> "kelivo.sqlite"
+            "manifest.json" -> "kelivo_manifest.json"
+            else -> "kelivo_chats.json"
+        }
         OtherAppBackupType.OPERIT1_ROOM -> when (entry) {
             "app_database" -> "operit1.sqlite"
             "app_database-wal" -> "operit1.sqlite-wal"
@@ -274,6 +311,117 @@ object OtherAppChatImporter {
             "rikka_hub-wal" -> "rikkahub.sqlite-wal"
             else -> "rikkahub.sqlite-shm"
         }
+    }
+
+    private fun kelivoInstant(value: Long): Instant = when {
+        value >= 100_000_000_000_000L -> Instant.ofEpochSecond(value / 1_000_000, value % 1_000_000 * 1000)
+        value >= 100_000_000_000L -> Instant.ofEpochMilli(value)
+        else -> Instant.ofEpochSecond(value)
+    }
+
+    // Read one revision at a time. In particular, never project tool payloads into Android's
+    // CursorWindow: a single historical result can be several MB and include private arguments.
+    private fun parseKelivoSnapshot(db: SQLiteDatabase, assistantId: Uuid): OtherAppChatPayload {
+        require(listOf("conversation_rows", "message_rows", "message_part_rows").all { db.hasTable(it) }) {
+            "Kelivo 快照的聊天表不完整"
+        }
+        val chats = linkedMapOf<String, Conversation>()
+        val selections = mutableMapOf<String, JsonObject>()
+        db.rawQuery("""
+            SELECT id, title, created_at, updated_at, is_pinned, version_selections_json
+            FROM conversation_rows ORDER BY updated_at DESC, id
+        """.trimIndent(), null).use { rows ->
+            while (rows.moveToNext()) {
+                val id = rows.stringOr("id", "")
+                require(id.isNotBlank() && id !in chats && chats.size < 100_000) { "Kelivo 会话标识无效或重复" }
+                val created = rows.longOr("created_at", 0)
+                val versions = rows.stringOr("version_selections_json", "")
+                selections[id] = if (versions.isBlank() || versions == "null") JsonObject(emptyMap())
+                    else JsonInstant.parseToJsonElement(versions).jsonObject
+                chats[id] = Conversation(
+                    id = stableUuid("kelivo:conversation:$id"), assistantId = assistantId,
+                    title = rows.stringOr("title", "").ifBlank { "Kelivo 对话" },
+                    isPinned = rows.intOr("is_pinned", 0) != 0, messageNodes = emptyList(),
+                    createAt = kelivoInstant(created), updateAt = kelivoInstant(rows.longOr("updated_at", created)),
+                )
+            }
+        }
+        val groups = mutableMapOf<String, LinkedHashMap<String, java.util.SortedMap<Int, UIMessage>>>()
+        val seen = hashSetOf<String>()
+        var skipped = 0
+        var alternatives = 0
+        val query = """
+            SELECT m.conversation_id AS cid, m.id AS mid, m.role, m.timestamp, m.group_id, m.version,
+                   m.prompt_tokens, m.completion_tokens, m.total_tokens, m.cached_tokens, m.translation,
+                   m.reasoning_start_at, m.reasoning_finished_at, p.kind,
+                   CASE WHEN p.kind IN ('text','reasoning') THEN p.payload ELSE NULL END AS body
+            FROM message_rows m LEFT JOIN message_part_rows p
+              ON p.conversation_id=m.conversation_id AND p.revision_id=m.id
+            ORDER BY m.conversation_id, m.message_order, m.id, p.ordinal
+        """.trimIndent()
+        db.rawQuery(query, null).use { rows ->
+            var more = rows.moveToFirst()
+            while (more) {
+                val cid = rows.stringOr("cid", "")
+                val id = rows.stringOr("mid", "")
+                require(cid in chats && id.isNotBlank() && seen.size < 2_000_000 && seen.add(id)) {
+                    "Kelivo 消息标识无效、重复或缺少会话"
+                }
+                val role = when (rows.stringOr("role", "")) {
+                    "user" -> MessageRole.USER
+                    "assistant" -> MessageRole.ASSISTANT
+                    "system" -> MessageRole.SYSTEM
+                    else -> null
+                }
+                val groupId = rows.stringOr("group_id", "").ifBlank { id }
+                val version = rows.intOr("version", 0)
+                val time = rows.longOr("timestamp", 0)
+                val start = kelivoInstant(rows.longOr("reasoning_start_at", time))
+                val end = kelivoInstant(rows.longOr("reasoning_finished_at", time))
+                val translation = rows.stringOr("translation", "").takeIf { it.isNotBlank() }
+                val usage = TokenUsage(
+                    promptTokens = rows.intOr("prompt_tokens", 0), completionTokens = rows.intOr("completion_tokens", 0),
+                    totalTokens = rows.intOr("total_tokens", 0), cachedTokens = rows.intOr("cached_tokens", 0),
+                ).takeIf { it.promptTokens > 0 || it.completionTokens > 0 || it.totalTokens > 0 || it.cachedTokens > 0 }
+                val parts = mutableListOf<UIMessagePart>()
+                do {
+                    val body = rows.stringOr("body", "")
+                    when (rows.stringOr("kind", "")) {
+                        "text" -> if (body.isNotEmpty()) parts.add(UIMessagePart.Text(body))
+                        "reasoning" -> if (body.isNotBlank()) parts.add(UIMessagePart.Reasoning(
+                            reasoning = body, createdAt = KotlinInstant.fromEpochMilliseconds(start.toEpochMilli()),
+                            finishedAt = KotlinInstant.fromEpochMilliseconds(end.toEpochMilli()),
+                        ))
+                        "tool_call" -> parts.add(UIMessagePart.Text("[历史工具调用，未导入参数和结果]"))
+                        "image" -> parts.add(UIMessagePart.Text("[图片未导入]"))
+                        "file" -> parts.add(UIMessagePart.Text("[文件未导入]"))
+                        "" -> Unit
+                        else -> parts.add(UIMessagePart.Text("[未支持的消息片段]"))
+                    }
+                    more = rows.moveToNext()
+                } while (more && rows.stringOr("mid", "") == id && rows.stringOr("cid", "") == cid)
+                if (role == null || parts.isEmpty()) {
+                    skipped++
+                    continue
+                }
+                val versions = groups.getOrPut(cid) { linkedMapOf() }.getOrPut(groupId) { sortedMapOf() }
+                require(version !in versions) { "Kelivo 消息版本重复" }
+                versions[version] = UIMessage(
+                    id = stableUuid("kelivo:message:$id"), role = role, parts = parts,
+                    createdAt = localDateTime(kelivoInstant(time)), usage = usage, translation = translation,
+                )
+            }
+        }
+        val imported = chats.map { (cid, chat) ->
+            val nodes = groups[cid].orEmpty().map { (groupId, versions) ->
+                val selected = selections[cid]?.int(groupId)
+                val index = versions.keys.indexOfFirst { it == selected }.takeIf { it >= 0 } ?: (versions.size - 1)
+                alternatives += versions.size - 1
+                MessageNode(id = stableUuid("kelivo:node:$cid:$groupId"), messages = versions.values.toList(), selectIndex = index)
+            }
+            chat.copy(messageNodes = nodes)
+        }
+        return OtherAppChatPayload(OtherAppBackupType.KELIVO, imported, skipped, alternatives, kelivoSnapshot = true)
     }
 
     private fun parseKelivo(file: File, assistantId: Uuid): OtherAppChatPayload {

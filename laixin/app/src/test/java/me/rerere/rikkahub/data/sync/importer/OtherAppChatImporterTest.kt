@@ -53,7 +53,7 @@ class OtherAppChatImporterTest {
         val file = archive()
         val work = temp.newFolder()
         OtherAppChatImporter.read(file, OtherAppBackupType.KELIVO, assistant, work)
-        assertEquals(listOf("kelivo_chats.json"), work.listFiles()!!.map { it.name })
+        assertTrue(work.listFiles()!!.isEmpty())
     }
 
     @Test fun missingChatPayloadIsRejected() {
@@ -68,5 +68,36 @@ class OtherAppChatImporterTest {
 
     @Test fun invalidJsonStopsBeforeImport() {
         assertTrue(runCatching { read(archive(body = "{")) }.isFailure)
+    }
+    @Test fun failedReadCleansStagingWithoutTouchingExistingFiles() {
+        val work = temp.newFolder()
+        File(work, "keep").writeText("safe")
+        val result = runCatching { OtherAppChatImporter.read(archive("database/kelivo.db", "bad"), OtherAppBackupType.KELIVO, assistant, work) }
+        assertTrue(result.isFailure)
+        assertEquals(listOf("keep"), work.listFiles()!!.map { it.name })
+    }
+
+    // Reproduce the ZIP64 end records used by Kelivo without bundling a private snapshot.
+    private fun zip64(directoryDisk: Int = 0, totalDisks: Int = 1): File {
+        val file = archive()
+        val bytes = file.readBytes()
+        val offset = bytes.size - 22
+        val old = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val end = java.nio.ByteBuffer.allocate(98).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        end.putInt(0x06064b50).putLong(44L).putShort(45).putShort(45).putInt(0).putInt(directoryDisk)
+        end.putLong(2L).putLong(2L).putLong(old.getInt(offset + 12).toLong()).putLong(old.getInt(offset + 16).toLong())
+        end.putInt(0x07064b50).putInt(0).putLong(offset.toLong()).putInt(totalDisks)
+        end.putInt(0x06054b50).putShort(0).putShort(-1).putShort(-1).putShort(-1).putInt(-1).putInt(-1).putShort(0)
+        file.writeBytes(bytes.copyOf(offset) + end.array())
+        return file
+    }
+
+    @Test fun zip64PlaceholderIsNotASplitArchive() {
+        assertEquals(3, read(zip64()).messageCount)
+    }
+
+    @Test fun zip64MustBeSingleVolumeInBothRecords() {
+        assertTrue(runCatching { read(zip64(directoryDisk = 1)) }.isFailure)
+        assertTrue(runCatching { read(zip64(totalDisks = 2)) }.isFailure)
     }
 }

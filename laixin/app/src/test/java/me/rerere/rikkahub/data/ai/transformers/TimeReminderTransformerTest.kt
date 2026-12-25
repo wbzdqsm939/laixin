@@ -25,11 +25,21 @@ class TimeReminderTransformerTest {
     private fun getMessageText(msg: UIMessage): String =
         msg.parts.filterIsInstance<UIMessagePart.Text>().joinToString("") { it.text }
 
+    // Gap assertions refer to the original messages after the initial clock reference.
+    private fun afterInitialClock(messages: List<UIMessage>): List<UIMessage> {
+        val actual = applyTimeReminder(messages)
+        val initial = getMessageText(actual.first())
+        assertTrue(initial.startsWith("<time_reminder>Current time: "))
+        assertTrue(initial.endsWith("</time_reminder>"))
+        assertTrue(!initial.contains("since last message"))
+        assertEquals(messages.first(), actual[1])
+        return actual.drop(1)
+    }
+
     @Test
-    fun `single message should not inject time reminder`() {
+    fun `first user message gets one clock but no elapsed time`() {
         val messages = listOf(userMessage("Hello", LocalDateTime(2026, 2, 22, 10, 0, 0)))
-        val result = applyTimeReminder(messages)
-        assertEquals(1, result.size)
+        assertEquals(messages, afterInitialClock(messages))
     }
 
     @Test
@@ -38,7 +48,7 @@ class TimeReminderTransformerTest {
             userMessage("Hello", LocalDateTime(2026, 2, 22, 10, 0, 0)),
             userMessage("World", LocalDateTime(2026, 2, 22, 10, 30, 0)), // 30 分钟
         )
-        val result = applyTimeReminder(messages)
+        val result = afterInitialClock(messages)
         assertEquals(2, result.size)
     }
 
@@ -48,7 +58,7 @@ class TimeReminderTransformerTest {
             userMessage("Hello", LocalDateTime(2026, 2, 22, 10, 0, 0)),
             userMessage("World", LocalDateTime(2026, 2, 22, 11, 0, 0)), // 恰好 1 小时
         )
-        val result = applyTimeReminder(messages)
+        val result = afterInitialClock(messages)
         assertEquals(2, result.size)
     }
 
@@ -58,7 +68,7 @@ class TimeReminderTransformerTest {
             userMessage("Hello", LocalDateTime(2026, 2, 22, 10, 0, 0)),
             userMessage("World", LocalDateTime(2026, 2, 22, 12, 0, 0)), // 2 小时
         )
-        val result = applyTimeReminder(messages)
+        val result = afterInitialClock(messages)
         assertEquals(3, result.size)
         // 注入消息在原第二条之前
         val injected = getMessageText(result[1])
@@ -73,7 +83,7 @@ class TimeReminderTransformerTest {
             userMessage("Hello", LocalDateTime(2026, 2, 22, 10, 0, 0)),
             userMessage("World", LocalDateTime(2026, 2, 22, 12, 0, 0)), // 2 小时
         )
-        val result = applyTimeReminder(messages)
+        val result = afterInitialClock(messages)
         val injected = getMessageText(result[1])
         // 星期几和时间之间有逗号分隔
         assertTrue(injected.contains(","))
@@ -86,7 +96,7 @@ class TimeReminderTransformerTest {
             userMessage("Hello", LocalDateTime(2026, 2, 20, 10, 0, 0)),
             userMessage("World", LocalDateTime(2026, 2, 22, 10, 0, 0)), // 2 天
         )
-        val result = applyTimeReminder(messages)
+        val result = afterInitialClock(messages)
         val injected = getMessageText(result[1])
         assertTrue(injected.contains("2 d since last message"))
     }
@@ -98,7 +108,7 @@ class TimeReminderTransformerTest {
             userMessage("Msg 2", LocalDateTime(2026, 2, 21, 10, 0, 0)), // 1 天
             userMessage("Msg 3", LocalDateTime(2026, 2, 22, 10, 0, 0)), // 1 天
         )
-        val result = applyTimeReminder(messages)
+        val result = afterInitialClock(messages)
         assertEquals(5, result.size) // 3 条原始 + 2 条注入
         assertTrue(getMessageText(result[0]) == "Msg 1")
         assertTrue(getMessageText(result[1]).contains("<time_reminder>"))

@@ -560,6 +560,7 @@ fun ImportExportTab(
                     Text(stringResource(R.string.backup_page_other_app_preview_summary, selected.fileName))
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(stringResource(R.string.backup_page_other_app_preview_counts, payload.conversations.size, payload.nodeCount, payload.messageCount))
+                    if (payload.kelivoSnapshot) Text(stringResource(R.string.backup_kelivo_snapshot_note))
                     if (payload.alternativeCount > 0) {
                         Text(stringResource(R.string.backup_page_other_app_preview_alternatives, payload.alternativeCount))
                     }

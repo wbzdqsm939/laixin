@@ -25,7 +25,7 @@ class AppendCurrentTimeTransformerTest {
         enabled: Boolean = true,
         iso: Boolean = false,
         sourceIds: Set<Uuid>? = messages.filter { it.role == MessageRole.USER }.map { it.id }.toSet(),
-    ) = appendCurrentTimeToUserMessages(messages, enabled, iso, sourceIds, zone)
+    ) = appendCurrentTimeToUserMessages(messages, enabled, iso, false, sourceIds, zone)
 
     private fun text(message: UIMessage) = message.parts.filterIsInstance<UIMessagePart.Text>()
         .joinToString("") { it.text }

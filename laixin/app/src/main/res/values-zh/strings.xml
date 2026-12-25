@@ -213,6 +213,7 @@
   <string name="backup_page_import_operit2">从 Operit 2 导入</string>
   <string name="backup_page_import_rikkahub">从 RikkaHub 导入</string>
   <string name="backup_page_import_kelivo">从 Kelivo 导入</string>
+    <string name="backup_kelivo_snapshot_note">这是 Kelivo 快照。仅导入聊天及其版本，工具调用和附件以文字占位。不会导入工具参数与结果、服务商配置、密钥或独立记忆库。</string>
   <string name="backup_page_other_app_import_desc">只读取聊天记录，其他设置和工作区文件不导入</string>
   <string name="backup_page_other_app_preview_summary">备份文件：%1$s</string>
   <string name="backup_page_other_app_preview_counts">识别到 %1$d 个会话、%2$d 个消息节点、%3$d 条消息</string>
@@ -1345,7 +1346,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="plugin_security_banner">⚠ 插件可执行网络请求并访问您已授权的系统数据。请仅从可信来源安装插件。</string>
   <string name="web_server_security_warning_no_jwt">⚠ 未启用 JWT 鉴权或密码为空。当前任何可访问该地址的人都能读取您的对话记录，强烈建议立即设置密码并开启 JWT。</string>
   <string name="assistant_page_holiday_reminder">节日提醒</string>
-  <string name="assistant_page_holiday_reminder_desc">今天或明天是节日时，在消息末尾追加「今天是X」或「明天是X」</string>
+  <string name="assistant_page_holiday_reminder_desc">今天或明天有节日时，以系统提示告知模型，例如【系统提示：今天是平安夜，明天是圣诞节】。不改动聊天原文。</string>
   <string name="assistant_page_auto_compress">自动压缩</string>
   <string name="assistant_page_auto_compress_desc">自动压缩：原文一条都不删，聊天界面和搜索仍是完整历史；只有发给模型的上下文换成「摘要 + 最近几条原文」</string>
   <string name="assistant_page_auto_compress_trigger">达到多少条触发</string>

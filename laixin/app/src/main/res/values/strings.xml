@@ -217,6 +217,7 @@
   <string name="backup_page_import_operit2">Import from Operit 2</string>
   <string name="backup_page_import_rikkahub">Import from RikkaHub</string>
   <string name="backup_page_import_kelivo">Import from Kelivo</string>
+    <string name="backup_kelivo_snapshot_note">Kelivo snapshot: only chats and versions are imported. Tools and attachments use placeholders. Tool arguments and results, providers, credentials and memory stores are excluded.</string>
   <string name="backup_page_other_app_import_desc">Reads chat history only. Settings and workspace files are not imported.</string>
   <string name="backup_page_other_app_preview_summary">Backup file: %1$s</string>
   <string name="backup_page_other_app_preview_counts">Found %1$d conversations, %2$d message nodes and %3$d messages</string>
@@ -1352,7 +1353,7 @@
   <string name="plugin_security_banner">⚠ Plugins can make network requests and access system data you have authorized. Only install plugins from trusted sources.</string>
   <string name="web_server_security_warning_no_jwt">⚠ JWT authentication is not enabled or the password is empty. Anyone who can access this address can read your conversation records. It is strongly recommended to set a password and enable JWT immediately.</string>
   <string name="assistant_page_holiday_reminder">Holiday reminder</string>
-  <string name="assistant_page_holiday_reminder_desc">Append \"Today is X\" or \"Tomorrow is X\" to the end of the message when today or tomorrow is a festival</string>
+  <string name="assistant_page_holiday_reminder_desc">Tell the model about festivals today or tomorrow in a system message. Your messages stay unchanged.</string>
   <string name="assistant_page_auto_compress">Auto compression</string>
   <string name="assistant_page_auto_compress_desc">Auto compress: keep every original message. Only the context sent to the model becomes "summary + recent messages"; the chat view and search still use the full history</string>
   <string name="assistant_page_auto_compress_trigger">Trigger at</string>

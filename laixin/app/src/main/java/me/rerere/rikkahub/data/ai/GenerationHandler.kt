@@ -137,6 +137,7 @@ class GenerationHandler(
             }
         } else ""
         val guard = FailureGuard()
+        var finalOnly = false
         var stalled = false
         var reachedStepLimit = maxSteps > 0
         for (stepIndex in 0 until maxSteps) {
@@ -190,7 +191,10 @@ class GenerationHandler(
             // Skip generation if we have approved/denied tool calls to handle
             if (pendingTools.isEmpty()) {
                 val previous = messages.lastOrNull()
-                generateInternal(
+                val continuation = ToolContinuation.forMessage(previous)
+                val outcome = generateInternal(
+                    continuation = continuation,
+                    finalOnly = finalOnly,
                     assistant = assistant,
                     settings = settings,
                     messages = messages,
@@ -219,7 +223,7 @@ class GenerationHandler(
                     model = model,
                     providerImpl = providerImpl,
                     provider = provider,
-                    tools = toolsInternal,
+                    tools = if (finalOnly) emptyList() else toolsInternal,
                     memories = memories ?: emptyList(),
                     stream = assistant.streamOutput,
                     processingStatus = processingStatus,
@@ -231,6 +235,15 @@ class GenerationHandler(
                     } else "",
                     sourceId = lastUser?.id,
                 )
+                if (outcome == StepOutcome.REPLAY) {
+                    reachedStepLimit = false
+                    break
+                }
+                if (outcome == StepOutcome.NEED_FINAL) {
+                    check(!finalOnly) { "模型反复请求相同工具，结果已保留，本轮已暂停" }
+                    finalOnly = true
+                    continue
+                }
                 check(messages.lastOrNull()?.role == MessageRole.ASSISTANT &&
                     (previous == null || previous.id != messages.last().id || previous.parts != messages.last().parts)) {
                     "模型没有返回新内容，任务未完成"
@@ -442,6 +455,10 @@ class GenerationHandler(
                 )
             )
             if (stalled) break
+            if (!scheduledRun && messages.last().finishedAfterMemoryWrite(executedTools)) {
+                reachedStepLimit = false
+                break
+            }
         }
 
         if (reachedStepLimit && messages.isNotEmpty()) {
@@ -459,6 +476,8 @@ class GenerationHandler(
         .flowOn(Dispatchers.IO)
  
     private suspend fun generateInternal(
+        continuation: ToolContinuation?,
+        finalOnly: Boolean,
         assistant: Assistant,
         settings: Settings,
         messages: List<UIMessage>,
@@ -477,7 +496,7 @@ class GenerationHandler(
         contextProjection: ContextProjection? = null,
         recall: String,
         sourceId: kotlin.uuid.Uuid?,
-    ) {
+    ): StepOutcome {
         val projectedInput = buildList {
             val system = buildString {
                 val effectiveSystemPrompt =
@@ -543,7 +562,11 @@ class GenerationHandler(
                 }
  
             }
-            val finalSystem = system
+            val finalSystem = when {
+                finalOnly -> system + "\n工具结果已返回，请根据已有结果直接完成回答，不再调用工具。"
+                continuation?.alreadyAnswered == true -> system + "\n同一轮续写：此前展示过的回复无需复述。请根据工具结果仅补充新信息，不要重复执行成功的操作。"
+                else -> system
+            }
             if (finalSystem.isNotBlank()) add(UIMessage.system(prompt = finalSystem))
             android.util.Log.i("AutoCompressCache", "systemLen=${finalSystem.length} systemHash=${finalSystem.hashCode()} drop=${contextProjection?.dropCount} sumLen=${contextProjection?.summary?.length} sumHash=${contextProjection?.summary?.hashCode()}")
             val projectedMessages = if (contextProjection != null &&
@@ -601,7 +624,24 @@ class GenerationHandler(
                 msg.copy(parts = msg.parts + UIMessagePart.Text("\n\n$recall"))
             } else msg
         }
-        var messages: List<UIMessage> = messages
+        // The provider still receives the complete history above. Its *new* output is
+        // collected in a separate buffer, keeping completed tool calls immutable.
+        val originalMessages = messages
+        var messages = if (continuation == null) originalMessages else
+            originalMessages.dropLast(1) + originalMessages.last().copy(parts = emptyList())
+        suspend fun publish(complete: Boolean): StepOutcome {
+            if (continuation == null) {
+                onUpdateMessages(messages)
+                return StepOutcome.NEW_CONTENT
+            }
+            if (finalOnly && messages.last().getTools().isNotEmpty()) {
+                if (complete) error("模型仍在请求工具，已停止重复执行")
+                return StepOutcome.NEW_CONTENT
+            }
+            val result = continuation.merge(messages.last(), complete)
+            result.message?.let { onUpdateMessages(originalMessages.dropLast(1) + it) }
+            return result.outcome
+        }
         // 诊断保留逐条比对，排除自动外置召回正文和临时回访时间。
         // 结果通过请求头带回，日志页可直接看到第一处不同的下标。
         val reqDiff = if (contextProjection != null) {
@@ -643,7 +683,7 @@ class GenerationHandler(
             aiLoggingManager.addLog(
                 AILogging.Generation(
                     params = params,
-                    messages = messages,
+                    messages = originalMessages,
                     providerSetting = provider,
                     stream = true
                 )
@@ -663,13 +703,14 @@ class GenerationHandler(
                         }
                     }
                 }
-                onUpdateMessages(messages)
+                if (continuation == null || messages.last().getTools().isEmpty()) publish(false)
             }
+            if (continuation != null) return publish(true)
         } else {
             aiLoggingManager.addLog(
                 AILogging.Generation(
                     params = params,
-                    messages = messages,
+                    messages = originalMessages,
                     providerSetting = provider,
                     stream = false
                 )
@@ -691,8 +732,9 @@ class GenerationHandler(
                     }
                 }
             }
-            onUpdateMessages(messages)
+            return publish(true)
         }
+        return StepOutcome.NEW_CONTENT
     }
  
     fun translateText(

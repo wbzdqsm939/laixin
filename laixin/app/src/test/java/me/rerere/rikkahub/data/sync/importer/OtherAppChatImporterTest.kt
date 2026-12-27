@@ -3,6 +3,8 @@ package me.rerere.rikkahub.data.sync.importer
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import me.rerere.rikkahub.utils.JsonInstant
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -29,6 +31,36 @@ class OtherAppChatImporterTest {
     }
 
     private fun read(file: File) = OtherAppChatImporter.read(file, OtherAppBackupType.KELIVO, assistant, temp.newFolder())
+
+    @Test fun kelivoSnapshotManifestAcceptsCurrentV3AndLegacyV2() {
+        val v3 = JsonInstant.parseToJsonElement(
+            """{"format":"kelivo-backup","formatVersion":3,"payloadKind":"sqlite","includeChats":true,"database":{"entry":"database/kelivo.db","schemaVersion":9}}""",
+        ).jsonObject
+        OtherAppChatImporter.validateKelivoSnapshotManifest(v3)
+        OtherAppChatImporter.validateKelivoSnapshotManifest(JsonInstant.parseToJsonElement(
+            """{"format":"kelivo-backup","formatVersion":2,"payloadKind":"sqlite","includeChats":true}""",
+        ).jsonObject)
+        assertTrue(runCatching { OtherAppChatImporter.validateKelivoSnapshotManifest(v3.toMutableMap().let {
+            kotlinx.serialization.json.JsonObject(it + ("includeChats" to kotlinx.serialization.json.JsonPrimitive(false)))
+        }) }.isFailure)
+        assertTrue(runCatching { OtherAppChatImporter.validateKelivoSnapshotManifest(
+            JsonInstant.parseToJsonElement("""{"format":"kelivo-backup","formatVersion":4,"payloadKind":"sqlite"}""").jsonObject,
+        ) }.isFailure)
+    }
+
+    @Test fun sqliteTextIsReadInBoundedUnicodeCodepointChunks() {
+        val text = "呀🙂中".repeat(90_000)
+        val points = text.codePoints().toArray()
+        var requests = 0
+        val decoded = readSqliteTextInChunks(points.size.toLong(), 2048) { offset, size ->
+            requests++
+            val start = (offset - 1).toInt()
+            String(points, start, minOf(size, points.size - start))
+        }
+        assertEquals(text, decoded)
+        assertTrue(requests > 100)
+        assertTrue(runCatching { readSqliteTextInChunks(2) { _, _ -> "one" } }.isFailure)
+    }
 
     @Test fun kelivoPreservesBranchesSelectionAndCompleteHistory() {
         val payload = read(archive())

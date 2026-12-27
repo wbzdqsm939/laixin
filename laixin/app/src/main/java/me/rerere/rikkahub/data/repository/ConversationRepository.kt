@@ -1,4 +1,4 @@
-﻿/*
+/*
  * 橘瓣 OrangeChat
  * 衍生自 RikkaHub (https://github.com/rikkahub/rikkahub)，原作者 RE
  * 本项目基于 GNU AGPL v3 开源，详见根目录 LICENSE 文件
@@ -31,6 +31,9 @@ import me.rerere.rikkahub.data.db.entity.MessageNodeEntity
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
+import me.rerere.rikkahub.data.sync.importer.ChatCounts
+import me.rerere.rikkahub.data.sync.importer.ChatImportPlan
+import me.rerere.rikkahub.data.sync.importer.readSqliteTextInChunks
 import me.rerere.rikkahub.utils.JsonInstant
 import java.time.Instant
 import kotlin.uuid.Uuid
@@ -257,26 +260,31 @@ class ConversationRepository(
 
     internal suspend fun existingChatIds(): Set<String> = conversationDAO.getAllIds().toHashSet()
 
-    /** Adds a complete import batch atomically, preserving existing conversation IDs. */
-    suspend fun importConversations(conversations: List<Conversation>): List<Conversation> = withContext(Dispatchers.IO) {
-        val inserted = mutableListOf<Conversation>()
-        database.withTransaction {
-            val seenNodeIds = hashSetOf<String>()
-            conversations.distinctBy { it.id }.forEach { conversation ->
-                if (!conversationDAO.existsById(conversation.id.toString())) {
-                    // The ordinary editor uses REPLACE for nodes. An additive import must not replace
-                    // an unrelated local node even when the incoming conversation ID is new.
-                    val nodeIds = conversation.messageNodes.map { it.id.toString() }
-                    require(nodeIds.all(seenNodeIds::add))
-                    nodeIds.chunked(400).forEach { ids -> check(messageNodeDAO.getNodesByIds(ids).isEmpty()) }
-                    conversationDAO.insert(conversationToConversationEntity(conversation))
-                    saveMessageNodes(conversation.id.toString(), conversation.messageNodes)
-                    inserted += conversation
-                }
-            }
+    /** The UI passes a frozen plan, not the original URI. Recheck IDs under the write lock.
+     * Plain INSERT is deliberate: an unexpected node collision must abort, never REPLACE. */
+    internal suspend fun importConversations(plan: ChatImportPlan): ChatCounts = database.withTransaction {
+        val db = database.openHelper.writableDatabase
+        db.compileStatement(
+            "INSERT INTO message_node(id, conversation_id, node_index, messages, select_index) VALUES(?,?,?,?,?)"
+        ).use { statement ->
+            plan.replay(
+                addHeader = { header ->
+                    val insert = !conversationDAO.existsById(header.id.toString())
+                    if (insert) conversationDAO.insert(conversationToConversationEntity(header))
+                    insert
+                },
+                addNode = { header, position, node ->
+                    statement.bindString(1, node.id.toString())
+                    statement.bindString(2, header.id.toString())
+                    statement.bindLong(3, position.toLong())
+                    statement.bindString(4, JsonInstant.encodeToString(node.messages))
+                    statement.bindLong(5, node.selectIndex.toLong())
+                    statement.executeInsert()
+                    statement.clearBindings()
+                    messageFtsManager.indexImportedNode(header, node)
+                },
+            )
         }
-        inserted.forEach { messageFtsManager.indexConversation(it) }
-        inserted
     }
 
     /**
@@ -487,6 +495,30 @@ class ConversationRepository(
         )
     }
 
+    // A successful import must also be readable after restart. Never drop a whole large
+    // message (which would subsequently be deleted by the editor's incremental diff).
+    private fun readLargeNodePage(conversationId: String, limit: Int, offset: Int): List<MessageNodeEntity> {
+        val db = database.openHelper.readableDatabase
+        val page = mutableListOf<MessageNodeEntity>()
+        db.query(
+            "SELECT id, node_index, select_index, length(messages) FROM message_node " +
+                "WHERE conversation_id=? ORDER BY node_index ASC LIMIT ? OFFSET ?",
+            arrayOf<Any>(conversationId, limit, offset),
+        ).use { rows ->
+            while (rows.moveToNext()) {
+                val id = rows.getString(0)
+                val messages = readSqliteTextInChunks(rows.getLong(3)) { start, size ->
+                    db.query("SELECT substr(messages, ?, ?) FROM message_node WHERE id=?", arrayOf(start, size, id)).use {
+                        check(it.moveToFirst())
+                        it.getString(0)
+                    }
+                }
+                page += MessageNodeEntity(id, conversationId, rows.getInt(1), messages, rows.getInt(2))
+            }
+        }
+        return page
+    }
+
     private suspend fun loadMessageNodes(conversationId: String): List<MessageNode> {
         val favoriteNodeIds = favoriteDAO
             .getFavoriteNodeIdsOfConversation(conversationId)
@@ -496,51 +528,18 @@ class ConversationRepository(
         return database.withTransaction {
             val nodes = mutableListOf<MessageNode>()
 
-            // 提前查出总行数，这样命中超大blob逐行重试时能精确控制范围，
-            // 不再依赖"空结果"来判断是否读到末尾——空结果既可能是被跳过的超大行，
-            // 也可能是真的没数据，两者无法区分，是之前会误判提前退出、丢消息的根因。
             val totalCount = messageNodeDAO.getNodeCountOfConversation(conversationId)
-            if (totalCount == 0) return@withTransaction nodes
-
             val pageSize = 64
             var offset = 0
             while (offset < totalCount) {
                 val page = try {
                     messageNodeDAO.getNodesOfConversationPaged(conversationId, pageSize, offset)
-                } catch (e: SQLiteBlobTooBigException) {
-                    Log.w(
-                        TAG,
-                        "loadMessageNodes: blob too big in page, conversationId=$conversationId, " +
-                            "offset=$offset, retrying row by row to isolate the bad row",
-                        e
-                    )
-                    // 整页命中超大blob时，逐行重试，精确定位并只跳过那一行，
-                    // 避免同一页里其他正常的消息被连坐丢弃
-                    // （这是之前 UI 显示数 < 数据库实际数的根因）
-                    val recovered = mutableListOf<MessageNodeEntity>()
-                    val pageEnd = minOf(offset + pageSize, totalCount)
-                    for (rowOffset in offset until pageEnd) {
-                        try {
-                            val row = messageNodeDAO.getNodesOfConversationPaged(conversationId, 1, rowOffset)
-                            recovered.addAll(row)
-                        } catch (rowError: SQLiteBlobTooBigException) {
-                            Log.e(
-                                TAG,
-                                "loadMessageNodes: skipping single oversized row, " +
-                                    "conversationId=$conversationId, offset=$rowOffset",
-                                rowError
-                            )
-                        }
-                    }
-                    recovered
-                } catch (e: IllegalStateException) {
-                    Log.e(TAG, "loadMessageNodes failed, conversationId=$conversationId, offset=$offset", e)
-                    offset += pageSize
-                    continue
+                } catch (_: SQLiteBlobTooBigException) {
+                    readLargeNodePage(conversationId, pageSize, offset)
+                } catch (_: IllegalStateException) {
+                    readLargeNodePage(conversationId, pageSize, offset)
                 }
-
-                // 注意：不能用 page.isEmpty() 来判断是否读完——逐行重试时如果整页全是超大行，
-                // recovered 会是空的，但后面可能还有正常数据。循环终止完全由 offset < totalCount 控制。
+                check(page.size == minOf(pageSize, totalCount - offset))
                 page.forEach { entity ->
                     val messages = JsonInstant.decodeFromString<List<UIMessage>>(entity.messages)
                     val nodeId = Uuid.parse(entity.id)

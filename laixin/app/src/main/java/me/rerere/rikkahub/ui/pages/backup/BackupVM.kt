@@ -25,7 +25,10 @@ import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.sync.importer.ChatboxImporter
 import me.rerere.rikkahub.data.sync.importer.CherryStudioProviderImporter
-import me.rerere.rikkahub.data.sync.importer.OtherAppChatPayload
+import me.rerere.rikkahub.data.sync.importer.ChatCounts
+import me.rerere.rikkahub.data.sync.importer.ChatImportPlan
+import me.rerere.rikkahub.data.sync.importer.ChatImportIssue
+import me.rerere.rikkahub.data.sync.importer.checkImport
 import me.rerere.rikkahub.data.sync.webdav.WebDavBackupItem
 import me.rerere.rikkahub.data.sync.webdav.WebDavSync
 import me.rerere.rikkahub.data.sync.S3BackupItem
@@ -160,19 +163,14 @@ class BackupVM(
         )
     }
 
-    internal suspend fun previewNewChats(payload: OtherAppChatPayload): OtherAppChatPayload =
-        payload.newOnly(conversationRepository.existingChatIds())
+    internal suspend fun existingChatIds() = conversationRepository.existingChatIds()
 
-    suspend fun importOtherAppChats(payload: OtherAppChatPayload): OtherAppChatPayload =
+    internal suspend fun importOtherAppChats(plan: ChatImportPlan): ChatCounts =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val state = settings.value
-            check(!state.init && state.assistants.any { it.id == state.assistantId })
-            check(payload.conversations.all { it.assistantId == state.assistantId })
-            val inserted = conversationRepository.importConversations(payload.conversations)
-            payload.copy(
-                conversations = inserted,
-                skippedExistingConversations = payload.skippedExistingConversations + payload.conversations.size - inserted.size,
-            )
+            checkImport(!state.init && plan.assistantId == state.assistantId &&
+                state.assistants.any { it.id == state.assistantId }, ChatImportIssue.ASSISTANT)
+            conversationRepository.importConversations(plan)
         }
 
     fun restoreFromCherryStudio(file: File) {

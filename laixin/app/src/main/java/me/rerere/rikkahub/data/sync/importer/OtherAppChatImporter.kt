@@ -23,10 +23,11 @@ import java.util.zip.Inflater
 import java.util.zip.InflaterInputStream
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
+import kotlinx.serialization.json.DecodeSequenceMode
+import kotlinx.serialization.json.decodeToSequence
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -59,6 +60,7 @@ data class OtherAppChatPayload(
     val kelivoSnapshot: Boolean = false,
     val rikkaSchema: Int? = null,
     val placeholderParts: Int = 0,
+    val kelivoFormat: Int? = null,
 ) {
     val nodeCount: Int get() = conversations.sumOf { it.messageNodes.size }
     val messageCount: Int get() = conversations.sumOf { conversation -> conversation.messageNodes.sumOf { it.messages.size } }
@@ -81,6 +83,53 @@ data class OtherAppChatPayload(
 object OtherAppChatImporter {
     private const val MAX_ENTRIES = 50_000
     private const val MAX_CHAT_ENTRY_BYTES = 512L * 1024 * 1024
+    // Platform CursorWindow size differs across devices. Only project small strings directly;
+    // large cells are read by primary key. No per-row subqueries for ordinary messages.
+    private const val INLINE = 65536
+
+    private fun inlineText(field: String) =
+        "CASE WHEN length(CAST($field AS BLOB)) <= $INLINE THEN $field END"
+
+    private fun SQLiteDatabase.readLargeText(table: String, column: String, keyColumn: String, key: String): String {
+        val query = "FROM $table WHERE $keyColumn=?"
+        val length = rawQuery(
+            "SELECT length($column), length(CAST($column AS BLOB)) $query", arrayOf(key),
+        ).use { rows ->
+            check(rows.moveToFirst())
+            checkImport(rows.getLong(1) <= 16 * MIB, ChatImportIssue.RECORD_SIZE)
+            rows.getLong(0)
+        }
+        return readSqliteTextInChunks(length) { offset, size ->
+            rawQuery("SELECT substr($column, ?, ?) $query", arrayOf(offset.toString(), size.toString(), key)).use {
+                check(it.moveToFirst())
+                it.getString(0)
+            }
+        }
+    }
+
+    // Kept for clients and small, in-memory test fixtures. Production uses prepare().
+    private class Collector : ChatReceiver {
+        val chats = mutableListOf<Conversation>()
+        private lateinit var header: Conversation
+        private lateinit var nodes: MutableList<MessageNode>
+        override fun begin(header: Conversation) {
+            this.header = header
+            nodes = mutableListOf()
+        }
+        override fun node(node: MessageNode) { nodes.add(node) }
+        override fun end() { chats.add(header.copy(messageNodes = nodes)) }
+    }
+
+    internal fun prepare(
+        file: File, type: OtherAppBackupType, assistant: Uuid, workDir: File,
+        existing: Set<String>, checkActive: () -> Unit,
+    ): ChatImportPlan = importStep(ChatImportIssue.STAGE) {
+        ChatImportPlan.create(workDir, assistant, existing, checkActive) { receiver ->
+            FileChannel.open(file.toPath()).use { channel ->
+                parse(channel, channel.size(), type, assistant, workDir, receiver, checkActive)
+            }
+        }
+    }
 
     fun read(archive: File, type: OtherAppBackupType, assistantId: Uuid, workDir: File): OtherAppChatPayload {
         require(archive.isFile && archive.length() > 0L)
@@ -90,7 +139,21 @@ object OtherAppChatImporter {
     }
 
     fun read(channel: FileChannel, archiveSize: Long, type: OtherAppBackupType, assistantId: Uuid, workDir: File): OtherAppChatPayload {
-        require(archiveSize > 0L && archiveSize == channel.size())
+        val sink = Collector()
+        val summary = parse(channel, archiveSize, type, assistantId, workDir, sink) {}
+        return if (sink.chats.isEmpty()) summary else summary.copy(conversations = sink.chats)
+    }
+
+    private fun parse(
+        channel: FileChannel, archiveSize: Long, type: OtherAppBackupType, assistantId: Uuid,
+        workDir: File, receiver: ChatReceiver, checkActive: () -> Unit,
+    ): OtherAppChatPayload {
+        checkActive()
+        checkImport(archiveSize > 0L && archiveSize == channel.size(), ChatImportIssue.ZIP)
+        checkImport(archiveSize <= BackupFileInspector.MAX_BYTES, ChatImportIssue.ARCHIVE_SIZE)
+        if (archiveSize >= 8 && readAt(channel, 0, 8).contentEquals("KELIVENC".toByteArray())) {
+            throw ChatImportFailure(ChatImportIssue.ENCRYPTED)
+        }
         require(workDir.isDirectory || workDir.mkdirs())
         val kept = mutableSetOf<String>()
         val targets = when (type) {
@@ -101,38 +164,40 @@ object OtherAppChatImporter {
                 "rikka_hub.db", "rikka_hub-wal", "rikka_hub-shm", "rikka_hub.db-wal", "rikka_hub.db-shm",
             )
         }
-        if (type == OtherAppBackupType.RIKKAHUB) {
-            val temp = java.nio.file.Files.createTempDirectory(workDir.toPath(), "rikka-").toFile()
+        if (type == OtherAppBackupType.RIKKAHUB || type == OtherAppBackupType.KELIVO) {
+            // The snapshot may contain credentials; only the sanitized plan survives this block.
+            val temp = java.nio.file.Files.createTempDirectory(workDir.toPath(), "chat-").toFile()
             try {
-                scanZip(channel, archiveSize, targets, temp, type, kept)
-                require("rikka_hub.db" in kept) { "找不到 RikkaHub 聊天数据库" }
-                return parseRikkaHub(File(temp, "rikkahub.sqlite"), assistantId)
-            } finally {
-                temp.deleteRecursively()
-            }
-        }
-        // Use the ZIP central directory to extract only the known chat payload. The Operit 2
-        // snapshot's bundled model catalogue and workspace are skipped without decompression.
-        if (type == OtherAppBackupType.KELIVO) {
-            // The source DB may also contain credentials. Keep extracted files private and short-lived.
-            val temp = java.nio.file.Files.createTempDirectory(workDir.toPath(), "kelivo-").toFile()
-            try {
-                scanZip(channel, archiveSize, targets, temp, type, kept)
+                importStep(ChatImportIssue.ZIP) { scanZip(channel, archiveSize, targets, temp, type, kept, checkActive) }
+                checkActive()
+                if (type == OtherAppBackupType.RIKKAHUB) {
+                    checkImport("rikka_hub.db" in kept, ChatImportIssue.MISSING)
+                    return importStep(ChatImportIssue.DATABASE) {
+                        parseRikkaHub(File(temp, "rikkahub.sqlite"), assistantId, receiver, checkActive)
+                    }
+                }
                 val legacy = "chats.json" in kept
                 val snapshot = "database/kelivo.db" in kept
-                require(!(legacy && snapshot)) { "备份包含两套聊天数据，请选择单一版本的备份" }
-                if (legacy) return parseKelivo(File(temp, "kelivo_chats.json"), assistantId)
-                require(snapshot && "manifest.json" in kept) { "找不到 Kelivo 聊天数据或快照清单" }
-                val manifest = JsonInstant.parseToJsonElement(File(temp, "kelivo_manifest.json").readText()).jsonObject
-                require(manifest.string("format") == "kelivo-backup" && manifest.int("formatVersion") == 2 &&
-                    manifest.string("payloadKind") == "sqlite") { "不支持此 Kelivo 快照格式" }
-                require(manifest.string("includeChats") != "false") { "这份 Kelivo 快照未包含聊天记录" }
-                return readDatabase(File(temp, "kelivo.sqlite")) { db -> parseKelivoSnapshot(db, assistantId) }
+                checkImport(!(legacy && snapshot), ChatImportIssue.MANIFEST)
+                if (legacy) return importStep(ChatImportIssue.CONTENT) {
+                    parseKelivo(File(temp, "kelivo_chats.json"), assistantId, receiver, checkActive)
+                }
+                checkImport("manifest.json" in kept, ChatImportIssue.MISSING)
+                val manifest = importStep(ChatImportIssue.MANIFEST) {
+                    val raw = File(temp, "kelivo_manifest.json").readText().removePrefix("\uFEFF")
+                    JsonInstant.parseToJsonElement(raw).jsonObject.also(::validateKelivoSnapshotManifest)
+                }
+                checkImport(snapshot, ChatImportIssue.MISSING)
+                return importStep(ChatImportIssue.DATABASE) {
+                    readDatabase(File(temp, "kelivo.sqlite")) { db ->
+                        parseKelivoSnapshot(db, assistantId, receiver, manifest, checkActive)
+                    }
+                }
             } finally {
                 temp.deleteRecursively()
             }
         }
-        scanZip(channel, archiveSize, targets, workDir, type, kept)
+        importStep(ChatImportIssue.ZIP) { scanZip(channel, archiveSize, targets, workDir, type, kept, checkActive) }
         return when (type) {
             OtherAppBackupType.KELIVO -> error("Kelivo handled separately")
             OtherAppBackupType.OPERIT1_ROOM -> {
@@ -147,18 +212,21 @@ object OtherAppChatImporter {
         }
     }
 
-    private fun scanZip(channel: FileChannel, length: Long, targets: Set<String>, workDir: File, type: OtherAppBackupType, kept: MutableSet<String>) {
-            require(length >= 22) { "Invalid ZIP archive" }
-            val searchSize = minOf(length, 22L + 65_535L).toInt()
-            val tail = readAt(channel, length - searchSize, searchSize)
-            val eocdIndex = (tail.size - 22 downTo 0).firstOrNull {
-                getInt(tail, it) == 0x06054b50 && it + 22 + getShort(tail, it + 20) == tail.size
-            }
-                ?: error("ZIP directory not found")
-            val eocdOffset = length - searchSize + eocdIndex
-            val disk = getShort(tail, eocdIndex + 4)
-            val directoryDisk = getShort(tail, eocdIndex + 6)
-            // Some ZIP64 writers (including Kelivo) use a sentinel for the directory disk
+    private fun scanZip(
+        channel: FileChannel, length: Long, targets: Set<String>, workDir: File,
+        type: OtherAppBackupType, kept: MutableSet<String>, checkActive: () -> Unit,
+    ) {
+        require(length >= 22) { "Invalid ZIP archive" }
+        val searchSize = minOf(length, 22L + 65_535L).toInt()
+        val tail = readAt(channel, length - searchSize, searchSize)
+        val eocdIndex = (tail.size - 22 downTo 0).firstOrNull {
+            getInt(tail, it) == 0x06054b50 && it + 22 + getShort(tail, it + 20) == tail.size
+        }
+            ?: error("ZIP directory not found")
+        val eocdOffset = length - searchSize + eocdIndex
+        val disk = getShort(tail, eocdIndex + 4)
+        val directoryDisk = getShort(tail, eocdIndex + 6)
+        // Some ZIP64 writers (including Kelivo) use a sentinel for the directory disk
         // even on a single volume. Resolve the locator before checking volume numbers.
         val diskCount = getShort(tail, eocdIndex + 8).toLong()
         var count = getShort(tail, eocdIndex + 10).toLong()
@@ -192,84 +260,99 @@ object OtherAppChatImporter {
         require(count in 1..MAX_ENTRIES.toLong()) { "ZIP contains too many entries or no files" }
         require(directoryOffset >= 0 && directorySize >= 0 && directoryOffset <= directoryLimit - directorySize)
         var position = directoryOffset
-            var scanned = 0
-            while (position < directoryOffset + directorySize) {
-                require(++scanned <= MAX_ENTRIES)
-                val header = readAt(channel, position, 46)
-                require(getInt(header, 0) == 0x02014b50) { "Invalid ZIP directory entry" }
-                val flags = getShort(header, 8)
-                val method = getShort(header, 10)
-                val crc = getIntUnsigned(header, 16)
-                var compressed = getIntUnsigned(header, 20)
-                var size = getIntUnsigned(header, 24)
-                val nameLength = getShort(header, 28)
-                val extraLength = getShort(header, 30)
-                val commentLength = getShort(header, 32)
-                var localOffset = getIntUnsigned(header, 42)
-                val recordLength = 46L + nameLength + extraLength + commentLength
-                require(recordLength <= directoryOffset + directorySize - position)
-                val rest = readAt(channel, position + 46, nameLength + extraLength)
-                // All accepted entry paths are ASCII; CP437 is optional on Android.
-                val charset = if (flags and 0x800 != 0) Charsets.UTF_8 else StandardCharsets.US_ASCII
-                val name = String(rest, 0, nameLength, charset)
-                if (size == 0xffff_ffffL || compressed == 0xffff_ffffL || localOffset == 0xffff_ffffL) {
-                    var extraPos = nameLength
-                    while (extraPos + 4 <= rest.size) {
-                        val kind = getShort(rest, extraPos)
-                        val extraSize = getShort(rest, extraPos + 2)
-                        val start = extraPos + 4
-                        if (start + extraSize > rest.size) break
-                        if (kind == 1) {
-                            var p = start
-                            if (size == 0xffff_ffffL) { require(p + 8 <= start + extraSize); size = getLong(rest, p); p += 8 }
-                            if (compressed == 0xffff_ffffL) { require(p + 8 <= start + extraSize); compressed = getLong(rest, p); p += 8 }
-                            if (localOffset == 0xffff_ffffL) { require(p + 8 <= start + extraSize); localOffset = getLong(rest, p) }
-                            break
-                        }
-                        extraPos = start + extraSize
+        var dbBytes = 0L
+        var scanned = 0
+        while (position < directoryOffset + directorySize) {
+            checkActive()
+            require(++scanned <= MAX_ENTRIES)
+            val header = readAt(channel, position, 46)
+            require(getInt(header, 0) == 0x02014b50) { "Invalid ZIP directory entry" }
+            val flags = getShort(header, 8)
+            val method = getShort(header, 10)
+            val crc = getIntUnsigned(header, 16)
+            var compressed = getIntUnsigned(header, 20)
+            var size = getIntUnsigned(header, 24)
+            val nameLength = getShort(header, 28)
+            val extraLength = getShort(header, 30)
+            val commentLength = getShort(header, 32)
+            var localOffset = getIntUnsigned(header, 42)
+            val recordLength = 46L + nameLength + extraLength + commentLength
+            require(recordLength <= directoryOffset + directorySize - position)
+            val rest = readAt(channel, position + 46, nameLength + extraLength)
+            // All accepted entry paths are ASCII; CP437 is optional on Android.
+            val charset = if (flags and 0x800 != 0) Charsets.UTF_8 else StandardCharsets.US_ASCII
+            val name = String(rest, 0, nameLength, charset)
+            if (size == 0xffff_ffffL || compressed == 0xffff_ffffL || localOffset == 0xffff_ffffL) {
+                var extraPos = nameLength
+                while (extraPos + 4 <= rest.size) {
+                    val kind = getShort(rest, extraPos)
+                    val extraSize = getShort(rest, extraPos + 2)
+                    val start = extraPos + 4
+                    if (start + extraSize > rest.size) break
+                    if (kind == 1) {
+                        var p = start
+                        if (size == 0xffff_ffffL) { require(p + 8 <= start + extraSize); size = getLong(rest, p); p += 8 }
+                        if (compressed == 0xffff_ffffL) { require(p + 8 <= start + extraSize); compressed = getLong(rest, p); p += 8 }
+                        if (localOffset == 0xffff_ffffL) { require(p + 8 <= start + extraSize); localOffset = getLong(rest, p) }
+                        break
                     }
+                    extraPos = start + extraSize
                 }
-                require(compressed >= 0 && size >= 0 && localOffset >= 0)
-                if (name in targets) {
-                    require(kept.add(name)) { "Duplicate chat data entry" }
-                    require(flags and 1 == 0) { "Encrypted chat data is unsupported" }
-                    require(method == 0 || method == 8) { "Unsupported ZIP compression method" }
-                    if (type == OtherAppBackupType.KELIVO && name == "manifest.json") {
-                    require(size <= 4L * 1024 * 1024) { "Kelivo 备份清单过大" }
+            }
+            require(compressed >= 0 && size >= 0 && localOffset >= 0)
+            if (name in targets) {
+                require(kept.add(name)) { "Duplicate chat data entry" }
+                checkImport(flags and 1 == 0, ChatImportIssue.ENCRYPTED)
+                require(method == 0 || method == 8) { "Unsupported ZIP compression method" }
+                when {
+                    name == "manifest.json" -> checkImport(size <= 4 * MIB, ChatImportIssue.MANIFEST)
+                    name == "chats.json" -> checkImport(size <= MAX_CHAT_ENTRY_BYTES, ChatImportIssue.ENTRY_SIZE)
+                    type == OtherAppBackupType.RIKKAHUB || type == OtherAppBackupType.KELIVO -> {
+                        checkImport(size <= MAX_CHAT_DATABASE - dbBytes, ChatImportIssue.ENTRY_SIZE)
+                        dbBytes += size
+                    }
+                    else -> checkImport(size <= MAX_CHAT_ENTRY_BYTES, ChatImportIssue.ENTRY_SIZE)
                 }
-                require(size in 0..MAX_CHAT_ENTRY_BYTES) { "Chat data entry is too large" }
-                    val local = readAt(channel, localOffset, 30)
-                    require(getInt(local, 0) == 0x04034b50) { "Invalid local ZIP header" }
-                    require(getShort(local, 8) == method && getShort(local, 6) and 1 == 0)
-                    val dataOffset = localOffset + 30L + getShort(local, 26) + getShort(local, 28)
-                    require(dataOffset >= 0 && compressed <= length - dataOffset)
-                    val fixed = File(workDir, fixedName(type, name))
-                    require(!fixed.exists())
+                checkImportSpace(workDir.usableSpace, size)
+                val local = readAt(channel, localOffset, 30)
+                require(getInt(local, 0) == 0x04034b50) { "Invalid local ZIP header" }
+                require(getShort(local, 8) == method && getShort(local, 6) and 1 == 0)
+                val localName = readAt(channel, localOffset + 30L, getShort(local, 26))
+                require(localName.contentEquals(name.toByteArray(StandardCharsets.US_ASCII)))
+                val dataOffset = localOffset + 30L + localName.size + getShort(local, 28)
+                require(dataOffset >= 0 && compressed <= directoryOffset - dataOffset)
+                val fixed = File(workDir, fixedName(type, name))
+                require(!fixed.exists())
+                importStep(ChatImportIssue.EXTRACT) {
                     val crcCheck = CRC32()
                     var written = 0L
-                    val compressedStream = BoundedChannelInputStream(channel, dataOffset, compressed)
-                    val decoded: InputStream = when (method) {
-                        0 -> compressedStream
-                        else -> InflaterInputStream(compressedStream, Inflater(true), 64 * 1024)
-                    }
-                    decoded.use { source ->
-                        fixed.outputStream().buffered().use { output ->
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = source.read(buffer)
-                                if (n < 0) break
-                                written += n
-                                require(written <= size && written <= MAX_CHAT_ENTRY_BYTES) { "Invalid ZIP entry size" }
-                                crcCheck.update(buffer, 0, n)
-                                output.write(buffer, 0, n)
+                    val raw = BoundedChannelInputStream(channel, dataOffset, compressed)
+                    val inflater = if (method == 8) Inflater(true) else null
+                    try {
+                        val decoded = if (inflater == null) raw else InflaterInputStream(raw, inflater, 65536)
+                        decoded.use { source ->
+                            fixed.outputStream().buffered().use { output ->
+                                val buffer = ByteArray(65536)
+                                while (true) {
+                                    checkActive()
+                                    val n = source.read(buffer)
+                                    if (n < 0) break
+                                    written += n
+                                    require(n > 0 && written <= size)
+                                    crcCheck.update(buffer, 0, n)
+                                    output.write(buffer, 0, n)
+                                }
                             }
                         }
+                        require(written == size && crcCheck.value == crc)
+                    } finally {
+                        inflater?.end()
                     }
-                    require(written == size && crcCheck.value == crc) { "Chat data entry checksum mismatch" }
                 }
-                position += recordLength
             }
-            require(scanned.toLong() == count && position == directoryOffset + directorySize) { "Incomplete ZIP directory" }
+            position += recordLength
+        }
+        require(scanned.toLong() == count && position == directoryOffset + directorySize) { "Incomplete ZIP directory" }
     }
 
     private class BoundedChannelInputStream(
@@ -340,173 +423,233 @@ object OtherAppChatImporter {
         else -> Instant.ofEpochSecond(value)
     }
 
-    // Read one revision at a time. In particular, never project tool payloads into Android's
-    // CursorWindow: a single historical result can be several MB and include private arguments.
-    private fun parseKelivoSnapshot(db: SQLiteDatabase, assistantId: Uuid): OtherAppChatPayload {
-        require(listOf("conversation_rows", "message_rows", "message_part_rows").all { db.hasTable(it) }) {
-            "Kelivo 快照的聊天表不完整"
+    /** The ZIP version and the SQLite version are independent. A creations-only v3 can
+     * have includeChats=true just because it ships a DB; the explicit scope takes priority. */
+    internal fun validateKelivoSnapshotManifest(manifest: JsonObject) {
+        fun valid(value: Boolean) = checkImport(value, ChatImportIssue.MANIFEST)
+        val format = manifest.int("formatVersion")
+        valid(manifest.string("format") == "kelivo-backup" && format in 2..3)
+        if ("minimumReadableFormatVersion" in manifest) {
+            valid(manifest.int("minimumReadableFormatVersion") in 1..checkNotNull(format))
         }
-        val chats = linkedMapOf<String, Conversation>()
-        val selections = mutableMapOf<String, JsonObject>()
-        db.rawQuery("""
-            SELECT id, title, created_at, updated_at, is_pinned, version_selections_json
-            FROM conversation_rows ORDER BY updated_at DESC, id
-        """.trimIndent(), null).use { rows ->
-            while (rows.moveToNext()) {
-                val id = rows.stringOr("id", "")
-                require(id.isNotBlank() && id !in chats && chats.size < 100_000) { "Kelivo 会话标识无效或重复" }
-                val created = rows.longOr("created_at", 0)
-                val versions = rows.stringOr("version_selections_json", "")
-                selections[id] = if (versions.isBlank() || versions == "null") JsonObject(emptyMap())
-                    else JsonInstant.parseToJsonElement(versions).jsonObject
-                chats[id] = Conversation(
-                    id = stableUuid("kelivo:conversation:$id"), assistantId = assistantId,
-                    title = rows.stringOr("title", "").ifBlank { "Kelivo 对话" },
-                    isPinned = rows.intOr("is_pinned", 0) != 0, messageNodes = emptyList(),
-                    createAt = kelivoInstant(created), updateAt = kelivoInstant(rows.longOr("updated_at", created)),
-                )
+        val scope = manifest["scope"] as? JsonObject
+        valid("scope" !in manifest || scope != null)
+        val included = manifest["includeChats"]
+        checkImport(manifest.string("payloadKind") != "settings-only" &&
+            included != JsonPrimitive(false) && scope?.get("chats") != JsonPrimitive(false), ChatImportIssue.NO_CHATS)
+        valid(manifest.string("payloadKind") == "sqlite")
+        valid(included == JsonPrimitive(true) || (format == 2 && included == null))
+        if (scope != null && "chats" in scope) valid(scope["chats"] == JsonPrimitive(true))
+        val database = manifest["database"] as? JsonObject
+        if (format == 2 && "database" !in manifest) return
+        if (database == null) throw ChatImportFailure(ChatImportIssue.MANIFEST)
+        valid(database.string("entry") == "database/kelivo.db")
+        val schema = database.int("schemaVersion") ?: throw ChatImportFailure(ChatImportIssue.MANIFEST)
+        val min = if ("minimumReadableSchemaVersion" in database) database.int("minimumReadableSchemaVersion") else schema
+        valid(schema > 0 && schema != 4 && min in 1..minOf(9, schema))
+    }
+
+    private fun SQLiteDatabase.countRows(table: String): Long =
+        rawQuery("SELECT count(*) FROM $table", null).use { check(it.moveToFirst()); it.getLong(0) }
+
+    private fun SQLiteDatabase.schemaVersion(): Int =
+        rawQuery("PRAGMA user_version", null).use { check(it.moveToFirst()); it.getInt(0) }
+
+    private fun parseKelivoSnapshot(
+        db: SQLiteDatabase, assistantId: Uuid, receiver: ChatReceiver, manifest: JsonObject, checkActive: () -> Unit,
+    ): OtherAppChatPayload {
+        require(listOf("conversation_rows", "message_rows", "message_part_rows").all { db.hasTable(it) })
+        val declaration = manifest["database"] as? JsonObject
+        val version = db.schemaVersion()
+        val format = checkNotNull(manifest.int("formatVersion"))
+        if (declaration != null) checkImport(declaration.int("schemaVersion") == version, ChatImportIssue.MANIFEST)
+        else checkImport(version in 0..9 && version != 4, ChatImportIssue.MANIFEST)
+        val expected = db.countRows("message_rows")
+        val chatCount = db.countRows("conversation_rows")
+        require(expected in 0..2_000_000L && chatCount in 0..100_000L)
+        fun countMatches(key: String, value: Long) {
+            if (declaration != null && key in declaration) {
+                checkImport(declaration.int(key)?.toLong() == value, ChatImportIssue.MANIFEST)
             }
         }
-        val groups = mutableMapOf<String, LinkedHashMap<String, java.util.SortedMap<Int, UIMessage>>>()
-        val seen = hashSetOf<String>()
-        var skipped = 0
-        var alternatives = 0
+        countMatches("conversationCount", chatCount)
+        countMatches("messageCount", expected)
+        // Group by the first appearance, not by the time of the last regeneration. A later
+        // revision can follow unrelated messages. Keep only one group of variants in memory.
         val query = """
-            SELECT m.conversation_id AS cid, m.id AS mid, m.role, m.timestamp, m.group_id, m.version,
-                   m.prompt_tokens, m.completion_tokens, m.total_tokens, m.cached_tokens, m.translation,
-                   m.reasoning_start_at, m.reasoning_finished_at, p.kind,
-                   CASE WHEN p.kind IN ('text','reasoning') THEN p.payload ELSE NULL END AS body
-            FROM message_rows m LEFT JOIN message_part_rows p
-              ON p.conversation_id=m.conversation_id AND p.revision_id=m.id
-            ORDER BY m.conversation_id, m.message_order, m.id, p.ordinal
+            WITH firsts AS (
+                SELECT COALESCE(NULLIF(group_id,''),id) AS grp, MIN(message_order) AS first_order
+                FROM message_rows WHERE conversation_id=? GROUP BY COALESCE(NULLIF(group_id,''),id)
+            )
+            SELECT m.id AS mid, m.role, m.timestamp, f.grp, m.version,
+                   m.prompt_tokens, m.completion_tokens, m.total_tokens, m.cached_tokens,
+                   ${inlineText("m.translation")} AS translation, m.translation IS NOT NULL AS translated,
+                   m.reasoning_start_at, m.reasoning_finished_at, p.kind, p.rowid AS part_key,
+                   CASE WHEN p.kind IN ('text','reasoning') THEN ${inlineText("p.payload")} END AS body
+            FROM message_rows m JOIN firsts f ON f.grp=COALESCE(NULLIF(m.group_id,''),m.id)
+            LEFT JOIN message_part_rows p ON p.conversation_id=m.conversation_id AND p.revision_id=m.id
+            WHERE m.conversation_id=? ORDER BY f.first_order, f.grp, m.version, m.id, p.ordinal
         """.trimIndent()
-        db.rawQuery(query, null).use { rows ->
-            var more = rows.moveToFirst()
-            while (more) {
-                val cid = rows.stringOr("cid", "")
-                val id = rows.stringOr("mid", "")
-                require(cid in chats && id.isNotBlank() && seen.size < 2_000_000 && seen.add(id)) {
-                    "Kelivo 消息标识无效、重复或缺少会话"
-                }
-                val role = when (rows.stringOr("role", "")) {
-                    "user" -> MessageRole.USER
-                    "assistant" -> MessageRole.ASSISTANT
-                    "system" -> MessageRole.SYSTEM
-                    else -> null
-                }
-                val groupId = rows.stringOr("group_id", "").ifBlank { id }
-                val version = rows.intOr("version", 0)
-                val time = rows.longOr("timestamp", 0)
-                val start = kelivoInstant(rows.longOr("reasoning_start_at", time))
-                val end = kelivoInstant(rows.longOr("reasoning_finished_at", time))
-                val translation = rows.stringOr("translation", "").takeIf { it.isNotBlank() }
-                val usage = TokenUsage(
-                    promptTokens = rows.intOr("prompt_tokens", 0), completionTokens = rows.intOr("completion_tokens", 0),
-                    totalTokens = rows.intOr("total_tokens", 0), cachedTokens = rows.intOr("cached_tokens", 0),
-                ).takeIf { it.promptTokens > 0 || it.completionTokens > 0 || it.totalTokens > 0 || it.cachedTokens > 0 }
-                val parts = mutableListOf<UIMessagePart>()
-                do {
-                    val body = rows.stringOr("body", "")
-                    when (rows.stringOr("kind", "")) {
-                        "text" -> if (body.isNotEmpty()) parts.add(UIMessagePart.Text(body))
-                        "reasoning" -> if (body.isNotBlank()) parts.add(UIMessagePart.Reasoning(
-                            reasoning = body, createdAt = KotlinInstant.fromEpochMilliseconds(start.toEpochMilli()),
-                            finishedAt = KotlinInstant.fromEpochMilliseconds(end.toEpochMilli()),
-                        ))
-                        "tool_call" -> parts.add(UIMessagePart.Text("[历史工具调用，未导入参数和结果]"))
-                        "image" -> parts.add(UIMessagePart.Text("[图片未导入]"))
-                        "file" -> parts.add(UIMessagePart.Text("[文件未导入]"))
-                        "" -> Unit
-                        else -> parts.add(UIMessagePart.Text("[未支持的消息片段]"))
-                    }
-                    more = rows.moveToNext()
-                } while (more && rows.stringOr("mid", "") == id && rows.stringOr("cid", "") == cid)
-                if (role == null || parts.isEmpty()) {
-                    skipped++
-                    continue
-                }
-                val versions = groups.getOrPut(cid) { linkedMapOf() }.getOrPut(groupId) { sortedMapOf() }
-                require(version !in versions) { "Kelivo 消息版本重复" }
-                versions[version] = UIMessage(
-                    id = stableUuid("kelivo:message:$id"), role = role, parts = parts,
-                    createdAt = localDateTime(kelivoInstant(time)), usage = usage, translation = translation,
-                )
-            }
-        }
-        val imported = chats.map { (cid, chat) ->
-            val nodes = groups[cid].orEmpty().map { (groupId, versions) ->
-                val selected = selections[cid]?.int(groupId)
-                val index = versions.keys.indexOfFirst { it == selected }.takeIf { it >= 0 } ?: (versions.size - 1)
-                alternatives += versions.size - 1
-                MessageNode(id = stableUuid("kelivo:node:$cid:$groupId"), messages = versions.values.toList(), selectIndex = index)
-            }
-            chat.copy(messageNodes = nodes)
-        }
-        return OtherAppChatPayload(OtherAppBackupType.KELIVO, imported, skipped, alternatives, kelivoSnapshot = true)
-    }
-
-    private fun parseKelivo(file: File, assistantId: Uuid): OtherAppChatPayload {
-        val root = JsonInstant.parseToJsonElement(file.readText()).jsonObject
-        val conversations = root["conversations"]?.jsonArray ?: error("Kelivo conversations missing")
-        val messageItems = root["messages"]?.jsonArray ?: error("Kelivo messages missing")
-        val allMessages = messageItems.map { it.jsonObject }.associateBy { it.string("id") ?: error("Kelivo message id missing") }
-        require(allMessages.size == messageItems.size) { "Duplicate Kelivo message id" }
-        val toolEvents = root["toolEvents"] as? JsonObject ?: JsonObject(emptyMap())
-        require(conversations.size <= 100_000 && allMessages.size <= 2_000_000)
         var skipped = 0
         var alternatives = 0
-        val imported = conversations.mapNotNull { element ->
-            val source = element.jsonObject
-            val sourceId = source.string("id") ?: return@mapNotNull null
-            val ids = source["messageIds"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
-            // Keep the complete exported history; truncateIndex controls Kelivo's active context,
-            // not whether older messages should survive a migration.
-            val selectedVersions = source["versionSelections"] as? JsonObject ?: JsonObject(emptyMap())
-            val grouped = linkedMapOf<String, MutableList<JsonObject>>()
-            for (id in ids) {
-                val message = allMessages[id]
-                if (message == null) {
-                    skipped++
-                    continue
+        var visited = 0L
+        var placeholders = 0
+        db.rawQuery("""
+            SELECT id, ${inlineText("title")} AS title, created_at, updated_at, is_pinned,
+                   ${inlineText("version_selections_json")} AS selections
+            FROM conversation_rows ORDER BY updated_at DESC, id
+        """.trimIndent(), null).use { chats ->
+            while (chats.moveToNext()) {
+                checkActive()
+                val cid = chats.stringOr("id", "")
+                require(cid.isNotBlank())
+                val created = chats.longOr("created_at", 0)
+                val selections = chats.value("selections")
+                    ?: db.readLargeText("conversation_rows", "version_selections_json", "id", cid)
+                val selected = if (selections.isBlank() || selections == "null") JsonObject(emptyMap())
+                    else JsonInstant.parseToJsonElement(selections).jsonObject
+                receiver.begin(Conversation(
+                    id = stableUuid("kelivo:conversation:$cid"), assistantId = assistantId,
+                    title = chats.stringOr("title", "").ifBlank { "Kelivo 对话" },
+                    isPinned = chats.intOr("is_pinned", 0) != 0, messageNodes = emptyList(),
+                    createAt = kelivoInstant(created), updateAt = kelivoInstant(chats.longOr("updated_at", created)),
+                ))
+                db.rawQuery(query, arrayOf(cid, cid)).use { rows ->
+                    var more = rows.moveToFirst()
+                    while (more) {
+                        val group = rows.stringOr("grp", "")
+                        val versions = sortedMapOf<Int, UIMessage>()
+                        var groupLength = 0L
+                        do {
+                            checkActive()
+                            val id = rows.stringOr("mid", "")
+                            require(id.isNotBlank() && ++visited <= expected)
+                            val role = when (rows.stringOr("role", "")) {
+                                "user" -> MessageRole.USER
+                                "assistant" -> MessageRole.ASSISTANT
+                                "system" -> MessageRole.SYSTEM
+                                else -> null
+                            }
+                            val versionIndex = rows.intOr("version", 0)
+                            val time = rows.longOr("timestamp", 0)
+                            val start = kelivoInstant(rows.longOr("reasoning_start_at", time))
+                            val end = kelivoInstant(rows.longOr("reasoning_finished_at", time))
+                            val translation = if (rows.intOr("translated", 0) == 0) null else
+                                (rows.value("translation") ?: db.readLargeText("message_rows", "translation", "id", id))
+                                    .takeIf { it.isNotBlank() }
+                            groupLength += translation?.length ?: 0
+                            val usage = TokenUsage(
+                                promptTokens = rows.intOr("prompt_tokens", 0), completionTokens = rows.intOr("completion_tokens", 0),
+                                totalTokens = rows.intOr("total_tokens", 0), cachedTokens = rows.intOr("cached_tokens", 0),
+                            ).takeIf { it.promptTokens > 0 || it.completionTokens > 0 || it.totalTokens > 0 || it.cachedTokens > 0 }
+                            val parts = mutableListOf<UIMessagePart>()
+                            do {
+                                checkActive()
+                                val kind = rows.stringOr("kind", "")
+                                // Never fetch or interpret a historical tool's arguments or output.
+                                val body = if (kind == "text" || kind == "reasoning") rows.value("body")
+                                    ?: db.readLargeText("message_part_rows", "payload", "rowid", rows.longOr("part_key", 0).toString())
+                                    else ""
+                                groupLength += body.length + 64L
+                                checkImport(groupLength <= 16 * MIB, ChatImportIssue.RECORD_SIZE)
+                                when (kind) {
+                                    "text" -> if (body.isNotEmpty()) parts.add(UIMessagePart.Text(body))
+                                    "reasoning" -> if (body.isNotBlank()) parts.add(UIMessagePart.Reasoning(
+                                        reasoning = body, createdAt = KotlinInstant.fromEpochMilliseconds(start.toEpochMilli()),
+                                        finishedAt = KotlinInstant.fromEpochMilliseconds(end.toEpochMilli()),
+                                    ))
+                                    "" -> Unit
+                                    else -> {
+                                        placeholders++
+                                        parts.add(UIMessagePart.Text(when (kind) {
+                                            "tool_call" -> "[历史工具调用，未导入参数和结果]"
+                                            "image" -> "[图片未导入]"
+                                            "file" -> "[文件未导入]"
+                                            else -> "[未支持的消息片段]"
+                                        }))
+                                    }
+                                }
+                                more = rows.moveToNext()
+                            } while (more && rows.stringOr("mid", "") == id)
+                            if (role == null || parts.isEmpty()) skipped++ else {
+                                require(versionIndex !in versions)
+                                versions[versionIndex] = UIMessage(
+                                    id = stableUuid("kelivo:message:$id"), role = role, parts = parts,
+                                    createdAt = localDateTime(kelivoInstant(time)), usage = usage, translation = translation,
+                                )
+                            }
+                        } while (more && rows.stringOr("grp", "") == group)
+                        if (versions.isNotEmpty()) {
+                            val index = versions.keys.indexOfFirst { it == selected.int(group) }
+                                .takeIf { it >= 0 } ?: (versions.size - 1)
+                            alternatives += versions.size - 1
+                            receiver.node(MessageNode(
+                                id = stableUuid("kelivo:node:$cid:$group"), messages = versions.values.toList(), selectIndex = index,
+                            ))
+                        }
+                    }
                 }
-                val groupId = message.string("groupId")?.takeIf { it.isNotBlank() } ?: id
-                grouped.getOrPut(groupId) { mutableListOf() }.add(message)
+                receiver.end()
             }
-            val nodes = grouped.mapNotNull { (groupId, versions) ->
-                val candidates = versions.sortedWith(compareBy<JsonObject> { it.int("version") ?: 0 }.thenBy { it.string("id") })
-                    .mapNotNull { message -> kelivoMessage(message, groupId, toolEvents[message.string("id")] as? JsonArray) }
-                skipped += versions.size - candidates.size
-                if (candidates.isEmpty()) {
-                    return@mapNotNull null
-                }
-                alternatives += (candidates.size - 1).coerceAtLeast(0)
-                val selected = selectedVersions[groupId]?.jsonPrimitive?.contentOrNull?.toIntOrNull()
-                val selectedIndex = selected?.let { wanted ->
-                    candidates.indexOfFirst { it.first == wanted }.takeIf { it >= 0 }
-                } ?: candidates.lastIndex
-                MessageNode(
-                    id = stableUuid("kelivo:node:$sourceId:$groupId"),
-                    messages = candidates.map { it.second },
-                    selectIndex = selectedIndex,
-                )
-            }
-            val created = parseTimestamp(source.string("createdAt")) ?: Instant.now()
-            val updated = parseTimestamp(source.string("updatedAt")) ?: created
-            Conversation(
-                id = stableUuid("kelivo:conversation:$sourceId"),
-                assistantId = assistantId,
-                title = source.string("title").orEmpty().ifBlank { "Kelivo 对话" },
-                messageNodes = nodes,
-                isPinned = source["isPinned"]?.jsonPrimitive?.booleanOrNull ?: false,
-                createAt = created,
-                updateAt = updated,
-                chatSuggestions = source["chatSuggestions"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
-            )
         }
-        return OtherAppChatPayload(OtherAppBackupType.KELIVO, imported, skipped, alternatives)
+        checkImport(visited == expected, ChatImportIssue.CONTENT)
+        return OtherAppChatPayload(OtherAppBackupType.KELIVO, emptyList(), skipped, alternatives,
+            kelivoSnapshot = true, kelivoFormat = format, placeholderParts = placeholders)
     }
 
-    private fun kelivoMessage(source: JsonObject, groupId: String, events: JsonArray?): Pair<Int, UIMessage>? {
+    private fun Cursor.value(name: String): String? = index(name).takeIf { it >= 0 && !isNull(it) }?.let(::getString)
+
+    private fun parseKelivo(
+        file: File, assistantId: Uuid, receiver: ChatReceiver, checkActive: () -> Unit,
+    ): OtherAppChatPayload = LegacyKelivoIndex.load(file, checkActive) { index ->
+        var skipped = 0
+        var alternatives = 0
+        for (source in index.conversations) {
+            val cid = requireNotNull(source.string("id"))
+            val ids = source["messageIds"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
+            val selected = source["versionSelections"] as? JsonObject
+            val created = parseTimestamp(source.string("createdAt")) ?: Instant.EPOCH
+            receiver.begin(Conversation(
+                id = stableUuid("kelivo:conversation:$cid"), assistantId = assistantId,
+                title = source.string("title").orEmpty().ifBlank { "Kelivo 对话" }, messageNodes = emptyList(),
+                isPinned = source["isPinned"]?.jsonPrimitive?.booleanOrNull ?: false,
+                createAt = created, updateAt = parseTimestamp(source.string("updatedAt")) ?: created,
+                chatSuggestions = source["chatSuggestions"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(),
+            ))
+            // Keep all history even when truncateIndex limits the original active context.
+            // Only the old format uses an ordinal (not the concrete version number).
+            val groups = linkedMapOf<String, MutableList<String>>()
+            for (id in ids) {
+                val group = index.group(id) ?: continue
+                groups.getOrPut(group) { mutableListOf() }.add(id)
+            }
+            skipped += ids.size - groups.values.sumOf { it.size }
+            for ((group, messages) in groups) {
+                val variants = mutableListOf<Pair<Int, UIMessage>>()
+                var size = 0L
+                for (id in messages) {
+                    val raw = index.take(id)
+                    val revision = raw?.let { kelivoMessage(it, group, index.hasTool(id)) }
+                    if (revision == null) skipped++ else {
+                        size += raw.toString().length
+                        checkImport(size <= 16 * MIB, ChatImportIssue.RECORD_SIZE)
+                        variants.add(revision)
+                    }
+                }
+                if (variants.isEmpty()) continue
+                variants.sortBy { it.first }
+                alternatives += variants.lastIndex
+                val selection = selected?.int(group)?.takeIf { it in variants.indices } ?: variants.lastIndex
+                receiver.node(MessageNode(
+                    id = stableUuid("kelivo:node:$cid:$group"), messages = variants.map { it.second }, selectIndex = selection,
+                ))
+            }
+            receiver.end()
+        }
+        OtherAppChatPayload(OtherAppBackupType.KELIVO, emptyList(), skipped + index.unreferenced, alternatives)
+    }
+
+    private fun kelivoMessage(source: JsonObject, groupId: String, hasTool: Boolean): Pair<Int, UIMessage>? {
         val role = when (source.string("role")) {
             "user" -> MessageRole.USER
             "assistant" -> MessageRole.ASSISTANT
@@ -517,23 +660,40 @@ object OtherAppChatImporter {
         val text = source.string("content").orEmpty()
         val timestamp = parseTimestamp(source.string("timestamp")) ?: Instant.EPOCH
         val parts = buildList {
-            source.string("reasoningText")?.takeIf { it.isNotBlank() }?.let {
+            val structured = (source["parts"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            fun reasoning(value: String) {
                 val start = parseTimestamp(source.string("reasoningStartAt")) ?: timestamp
+                val done = parseTimestamp(source.string("reasoningFinishedAt")) ?: start
                 add(UIMessagePart.Reasoning(
-                    reasoning = it,
+                    reasoning = value,
                     createdAt = KotlinInstant.fromEpochMilliseconds(start.toEpochMilli()),
-                    finishedAt = parseTimestamp(source.string("reasoningFinishedAt"))
-                        ?.let { done -> KotlinInstant.fromEpochMilliseconds(done.toEpochMilli()) },
+                    finishedAt = KotlinInstant.fromEpochMilliseconds(done.toEpochMilli()),
                 ))
             }
-            if (text.isNotBlank()) add(UIMessagePart.Text(text))
-            events.orEmpty().forEach { event ->
-                val tool = event as? JsonObject ?: return@forEach
-                val name = tool.string("name").orEmpty()
-                val arguments = tool["arguments"]?.toString().orEmpty()
-                val result = (tool["content"] as? JsonPrimitive)?.contentOrNull ?: tool["content"]?.toString().orEmpty()
-                add(UIMessagePart.Text("[历史工具记录 $name]\n$arguments\n$result"))
+            if (structured.none { it.string("kind") == "reasoning" }) {
+                source.string("reasoningText")?.takeIf { it.isNotBlank() }?.let(::reasoning)
             }
+            var foundText = false
+            var foundTool = false
+            for (part in structured) {
+                val body = part.string("payload").orEmpty()
+                when (part.string("kind")) {
+                    "text" -> if (body.isNotEmpty()) {
+                        add(UIMessagePart.Text(body))
+                        foundText = true
+                    }
+                    "reasoning" -> if (body.isNotBlank()) reasoning(body)
+                    "image" -> add(UIMessagePart.Text("[图片未导入]"))
+                    "file" -> add(UIMessagePart.Text("[文件未导入]"))
+                    "tool_call" -> {
+                        add(UIMessagePart.Text("[历史工具调用，未导入参数和结果]"))
+                        foundTool = true
+                    }
+                    else -> add(UIMessagePart.Text("[未支持的消息片段]"))
+                }
+            }
+            if (!foundText && text.isNotBlank()) add(UIMessagePart.Text(text))
+            if (!foundTool && hasTool) add(UIMessagePart.Text("[历史工具调用，未导入参数和结果]"))
         }
         if (parts.isEmpty()) return null
         val usage = TokenUsage(
@@ -624,71 +784,89 @@ object OtherAppChatImporter {
         return UIMessage(role = role, parts = parts, createdAt = localDateTime(Instant.ofEpochMilli(timestamp)), usage = usage)
     }
 
-    private fun parseRikkaHub(file: File, assistantId: Uuid): OtherAppChatPayload = readDatabase(file) { db ->
-        require(db.hasTable("ConversationEntity")) { "找不到 RikkaHub 会话表" }
-        val schema = db.rawQuery("PRAGMA user_version", null).use { check(it.moveToFirst()); it.getInt(0) }
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    private fun parseRikkaHub(
+        file: File, assistantId: Uuid, receiver: ChatReceiver, checkActive: () -> Unit,
+    ): OtherAppChatPayload = readDatabase(file) { db ->
+        require(db.hasTable("ConversationEntity"))
+        val schema = db.schemaVersion()
         val split = db.hasTable("message_node")
         val columns = mutableSetOf<String>()
         db.rawQuery("PRAGMA table_info(ConversationEntity)", null).use { info ->
             while (info.moveToNext()) columns.add(info.getString(1))
         }
-        require("id" in columns && (split || "nodes" in columns)) { "缺少聊天记录" }
-        // Never SELECT *: the upstream schema can include large legacy nodes, config and workspace data.
+        require("id" in columns && (split || "nodes" in columns))
         val fields = listOf("id", "title", "create_at", "update_at", "is_pinned", "suggestions")
-            .filter { it in columns }.joinToString(",")
+            .filter { it in columns }.joinToString(",") {
+                if (it == "title" || it == "suggestions") "${inlineText(it)} AS $it" else it
+            }
         val order = if ("update_at" in columns) "update_at, id" else "id"
-        val conversations = mutableListOf<Conversation>()
-        val ids = hashSetOf<String>()
         val decoder = RikkaMessages()
+        val expected = if (split) db.countRows("message_node") else 0L
+        require(expected in 0L..2_000_000L)
+        var visited = 0L
+        var chats = 0
         db.rawQuery("SELECT $fields FROM ConversationEntity ORDER BY $order", null).use { rows ->
             while (rows.moveToNext()) {
+                checkActive()
                 val sourceId = rows.stringOr("id", "")
-                require(sourceId.isNotBlank() && ids.size < 100_000 && ids.add(sourceId))
+                require(sourceId.isNotBlank() && ++chats <= 100_000)
                 val created = rows.longOr("create_at", 0L)
-                val nodes = mutableListOf<MessageNode>()
-                if (split) {
-                    db.rawQuery(
-                        "SELECT id,messages,select_index FROM message_node WHERE conversation_id=? ORDER BY node_index,id",
-                        arrayOf(sourceId),
-                    ).use { records ->
-                        while (records.moveToNext()) {
-                            decoder.node(
-                                sourceId, records.stringOr("id", ""), nodes.size,
-                                JsonInstant.parseToJsonElement(records.stringOr("messages", "")).jsonArray,
-                                records.intOr("select_index", 0), created, split = true,
-                            )?.let(nodes::add)
-                        }
-                    }
-                }
-                if (nodes.isEmpty() && "nodes" in columns) {
-                    db.rawQuery("SELECT nodes FROM ConversationEntity WHERE id=?", arrayOf(sourceId)).use { old ->
-                        check(old.moveToFirst())
-                        val raw = old.stringOr("nodes", "[]").ifBlank { "[]" }
-                        for (item in JsonInstant.parseToJsonElement(raw).jsonArray) {
-                            val node = item.jsonObject
-                            decoder.node(
-                                sourceId, node.string("id") ?: "legacy-${nodes.size}", nodes.size,
-                                node.getValue("messages").jsonArray, node.int("selectIndex") ?: node.int("select_index") ?: 0,
-                                created, split = false,
-                            )?.let(nodes::add)
-                        }
-                    }
-                }
-                conversations += Conversation(
+                receiver.begin(Conversation(
                     id = stableUuid("rikkahub:conversation:$sourceId"), assistantId = assistantId,
-                    title = rows.stringOr("title", "").ifBlank { "RikkaHub 对话" }, messageNodes = nodes,
+                    title = rows.stringOr("title", "").ifBlank { "RikkaHub 对话" }, messageNodes = emptyList(),
                     createAt = Instant.ofEpochMilli(created), updateAt = Instant.ofEpochMilli(rows.longOr("update_at", created)),
                     isPinned = rows.intOr("is_pinned", 0) != 0,
                     chatSuggestions = rows.stringOr("suggestions", "[]").let { raw ->
                         runCatching { JsonInstant.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
                     },
-                )
+                ))
+                var index = 0
+                fun accept(node: MessageNode?) {
+                    if (node != null) {
+                        receiver.node(node)
+                        index++
+                    }
+                }
+                if (split) {
+                    db.rawQuery(
+                        "SELECT id,select_index,${inlineText("messages")} AS body FROM message_node " +
+                            "WHERE conversation_id=? ORDER BY node_index,id", arrayOf(sourceId),
+                    ).use { records ->
+                        while (records.moveToNext()) {
+                            checkActive()
+                            check(++visited <= expected)
+                            val key = records.stringOr("id", "")
+                            val raw = records.value("body") ?: db.readLargeText("message_node", "messages", "id", key)
+                            accept(importStep(ChatImportIssue.CONTENT) {
+                                decoder.node(sourceId, key, index, JsonInstant.parseToJsonElement(raw).jsonArray,
+                                    records.intOr("select_index", 0), created, split = true)
+                            })
+                        }
+                    }
+                }
+                if (index == 0 && "nodes" in columns) {
+                    // Legacy rows hold a whole conversation. Decode one JSON object at a time.
+                    val raw = db.readLargeText("ConversationEntity", "nodes", "id", sourceId)
+                    if (raw.isNotBlank()) importStep(ChatImportIssue.CONTENT) {
+                        raw.byteInputStream().use { stream ->
+                            val nodes = JsonInstant.decodeToSequence<JsonObject>(stream, DecodeSequenceMode.ARRAY_WRAPPED)
+                            for (node in nodes) {
+                                checkActive()
+                                accept(decoder.node(
+                                    sourceId, node.string("id") ?: "legacy-$index", index, node.getValue("messages").jsonArray,
+                                    node.int("selectIndex") ?: node.int("select_index") ?: 0, created, split = false,
+                                ))
+                            }
+                        }
+                    }
+                }
+                receiver.end()
             }
         }
-        OtherAppChatPayload(
-            OtherAppBackupType.RIKKAHUB, conversations, alternatives = decoder.alternatives,
-            rikkaSchema = schema, placeholderParts = decoder.placeholders,
-        )
+        checkImport(visited == expected, ChatImportIssue.CONTENT)
+        OtherAppChatPayload(OtherAppBackupType.RIKKAHUB, emptyList(), alternatives = decoder.alternatives,
+            rikkaSchema = schema, placeholderParts = decoder.placeholders)
     }
 
     /** Decode chat fields independently of the source app's polymorphic tool/attachment classes. */
@@ -736,7 +914,7 @@ object OtherAppChatImporter {
                         "voice_message" -> placeholder("[语音未随聊天迁移]" + p.string("transcript")?.let { "\n$it" }.orEmpty())
                         "image" -> placeholder("[图片未随聊天迁移]")
                         "document", "file", "video", "audio" -> placeholder("[附件未随聊天迁移]")
-                        "tool", "tool_call", "tool_result" -> placeholder("[历史工具记录，未导入参数和结果]")
+                        "tool", "tool_call", "tool_result", "server_tool" -> placeholder("[历史工具记录，未导入参数和结果]")
                         else -> placeholder("[未支持的消息片段]")
                     }
                 }.ifEmpty { listOf(placeholder("[空消息]")) }

@@ -47,27 +47,31 @@ class MessageFtsManager(private val database: AppDatabase) {
             database.withTransaction {
                 val conversationId = conversation.id.toString()
                 db.execSQL("DELETE FROM message_fts WHERE conversation_id = ?", arrayOf(conversationId))
-                conversation.messageNodes.forEach { node ->
-                    node.messages.forEach { message ->
-                        val text = message.extractFtsText()
-                        if (text.isNotBlank()) {
-                            db.execSQL(
-                                "INSERT INTO message_fts(text, node_id, message_id, conversation_id, title, update_at) VALUES (?, ?, ?, ?, ?, ?)",
-                                arrayOf(
-                                    text,
-                                    node.id.toString(),
-                                    message.id.toString(),
-                                    conversationId,
-                                    conversation.title,
-                                    conversation.updateAt.toEpochMilli().toString(),
-                                )
-                            )
-                        }
-                    }
-                }
+                conversation.messageNodes.forEach { node -> indexImportedNode(conversation, node) }
             }
         } catch (e: Exception) {
             Log.e(TAG, "indexConversation failed, conversationId=${conversation.id}", e)
+        }
+    }
+
+    /** Caller holds the Room transaction; failed writes must propagate to an additive import. */
+    internal fun indexImportedNode(conversation: Conversation, node: MessageNode) {
+        val conversationId = conversation.id.toString()
+        node.messages.forEach { message ->
+            val text = message.extractFtsText()
+            if (text.isNotBlank()) {
+                db.execSQL(
+                    "INSERT INTO message_fts(text, node_id, message_id, conversation_id, title, update_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    arrayOf(
+                        text,
+                        node.id.toString(),
+                        message.id.toString(),
+                        conversationId,
+                        conversation.title,
+                        conversation.updateAt.toEpochMilli().toString(),
+                    )
+                )
+            }
         }
     }
 

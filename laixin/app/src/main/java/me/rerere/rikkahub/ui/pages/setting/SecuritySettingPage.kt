@@ -86,7 +86,7 @@ fun SecuritySettingPage(vm: SettingVM = koinViewModel()) {
                     headlineContent = { Text("自动批准所有工具调用") },
                     supportingContent = {
                         Text(
-                            "懒人模式：AI 调用任何工具时自动允许，不再弹窗确认（⚠️ 降低安全性）",
+                            "自动允许聊天中已授权的工具，包括可能收费的操作。申请工作模式仍需同意；提问、系统权限和后台任务另行处理。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -112,9 +112,9 @@ fun SecuritySettingPage(vm: SettingVM = koinViewModel()) {
                     },
                     trailingContent = {
                         Switch(
-                            checked = settings.workflowHeadlessBlockSensitive && !settings.autoApproveAllTools,
+                            checked = settings.workflowHeadlessBlockSensitive,
                             onCheckedChange = { enabled ->
-                                vm.updateSettings(settings.copy(workflowHeadlessBlockSensitive = enabled, autoApproveAllTools = false))
+                                vm.updateSettings(settings.copy(workflowHeadlessBlockSensitive = enabled))
                             }
                         )
                     }

@@ -118,4 +118,12 @@ class ToolContinuationTest {
         val old = step("")
         assertEquals(intro, old.cont().merge(old.fresh(text(intro)),true).message!!.words())
     }
+
+    @Test fun localMemoryWritesDoNotRepeatButSearchContinues() {
+        val answer = "已经确定了这次开源发布的详细计划。"
+        for (action in listOf("pin", "merge", "create", "search")) {
+            val call = done("memory_tool", args = """{"action":"$action"}""")
+            assertEquals(action != "search", step(answer, call).finishedAfterMemoryWrite(listOf(call)))
+        }
+    }
 }

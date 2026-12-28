@@ -62,6 +62,10 @@ fun TTSProviderConfigure(
                         is TTSProviderSetting.Groq -> "Groq"
                         is TTSProviderSetting.XAI -> "xAI"
                         is TTSProviderSetting.MiMo -> "MiMo"
+                        is TTSProviderSetting.Volcengine -> "火山引擎"
+                        is TTSProviderSetting.FishAudio -> "Fish Audio"
+                        is TTSProviderSetting.Step -> "阶跃星辰 · Step"
+                        is TTSProviderSetting.DeepSeek -> "DeepSeek"
                         is TTSProviderSetting.ElevenLabs -> "ElevenLabs"
                     },
                     onValueChange = {},
@@ -90,6 +94,10 @@ fun TTSProviderConfigure(
                                         TTSProviderSetting.Groq::class -> "Groq"
                                         TTSProviderSetting.XAI::class -> "xAI"
                                         TTSProviderSetting.MiMo::class -> "MiMo"
+                                        TTSProviderSetting.Volcengine::class -> "火山引擎"
+                                        TTSProviderSetting.FishAudio::class -> "Fish Audio"
+                                        TTSProviderSetting.Step::class -> "阶跃星辰 · Step"
+                                        TTSProviderSetting.DeepSeek::class -> "DeepSeek"
                                         TTSProviderSetting.ElevenLabs::class -> "ElevenLabs"
                                         else -> providerClass.simpleName ?: "Unknown"
                                     }
@@ -133,6 +141,10 @@ fun TTSProviderConfigure(
                                         name = "xAI TTS"
                                     )
 
+                                    TTSProviderSetting.DeepSeek::class -> TTSProviderSetting.DeepSeek(id = setting.id)
+                                    TTSProviderSetting.Step::class -> TTSProviderSetting.Step(id = setting.id)
+                                    TTSProviderSetting.FishAudio::class -> TTSProviderSetting.FishAudio(id = setting.id)
+                                    TTSProviderSetting.Volcengine::class -> TTSProviderSetting.Volcengine(id = setting.id)
                                     TTSProviderSetting.MiMo::class -> TTSProviderSetting.MiMo(
                                         id = setting.id,
                                         name = "MiMo TTS"
@@ -178,6 +190,31 @@ fun TTSProviderConfigure(
             is TTSProviderSetting.Groq -> GroqTTSConfiguration(setting, onValueChange)
             is TTSProviderSetting.XAI -> XAITTSConfiguration(setting, onValueChange)
             is TTSProviderSetting.MiMo -> MiMoTTSConfiguration(setting, onValueChange)
+            is TTSProviderSetting.Volcengine -> {
+                SpeechField("API Key", setting.apiKey) { onValueChange(setting.copy(apiKey = it)) }
+                SpeechField("服务地址", setting.baseUrl) { onValueChange(setting.copy(baseUrl = it)) }
+                SpeechField("资源 ID", setting.resourceId) { onValueChange(setting.copy(resourceId = it)) }
+                SpeechField("发音人 ID", setting.speaker) { onValueChange(setting.copy(speaker = it)) }
+            }
+            is TTSProviderSetting.FishAudio -> {
+                SpeechField("API Key", setting.apiKey) { onValueChange(setting.copy(apiKey = it)) }
+                SpeechField("服务地址", setting.baseUrl) { onValueChange(setting.copy(baseUrl = it)) }
+                SpeechField("模型 ID", setting.model, listOf("s2.1-pro", "s2-pro", "s1")) { onValueChange(setting.copy(model = it)) }
+                SpeechField("声音参考 ID", setting.referenceId) { onValueChange(setting.copy(referenceId = it)) }
+            }
+            is TTSProviderSetting.Step -> {
+                SpeechField("API Key", setting.apiKey) { onValueChange(setting.copy(apiKey = it)) }
+                SpeechField("服务地址", setting.baseUrl) { onValueChange(setting.copy(baseUrl = it)) }
+                SpeechField("模型 ID", setting.model, listOf("step-tts-mini", "step-tts-vivid", "stepaudio-2.5-tts", "step-tts-2")) { onValueChange(setting.copy(model = it)) }
+                SpeechField("音色 ID", setting.voice) { onValueChange(setting.copy(voice = it)) }
+                SpeechField("语气指令（可留空）", setting.instruction) { onValueChange(setting.copy(instruction = it)) }
+            }
+            is TTSProviderSetting.DeepSeek -> {
+                Text("自动识别语种 · stella 女声 / tide 男声")
+                SpeechField("API Key", setting.apiKey) { onValueChange(setting.copy(apiKey = it)) }
+                SpeechField("服务地址", setting.baseUrl) { onValueChange(setting.copy(baseUrl = it)) }
+                SpeechField("音色 ID", setting.voiceId, listOf("stella", "tide")) { onValueChange(setting.copy(voiceId = it)) }
+            }
             is TTSProviderSetting.ElevenLabs -> ElevenLabsTTSConfiguration(setting, onValueChange)
         }
     }

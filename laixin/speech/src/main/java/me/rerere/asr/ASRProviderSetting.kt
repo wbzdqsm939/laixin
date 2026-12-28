@@ -126,6 +126,77 @@ sealed class ASRProviderSetting {
         }
     }
 
+    @Serializable
+    @SerialName("deepseek")
+    data class DeepSeek(
+        override val id: Uuid = Uuid.random(),
+        override val name: String = "DeepSeek ASR",
+        val apiKey: String = "",
+        val baseUrl: String = "https://api.deepseek.com",
+        // 8000 | 16000 | 22050 | 24000 | 32000 | 44100 | 48000
+        val sampleRate: Int = 16000,
+        // 每多少秒自动上传一段; 0 = 仅 stop() 时上传 (仍受单次 120 秒上限约束)
+        val segmentDurationSec: Int = 30,
+    ) : ASRProviderSetting() {
+        override fun copyProvider(id: Uuid, name: String): ASRProviderSetting =
+            copy(id = id, name = name)
+    }
+
+    @Serializable
+    @SerialName("step")
+    data class Step(
+        override val id: Uuid = Uuid.random(),
+        override val name: String = "Step ASR",
+        val apiKey: String = "",
+        val baseUrl: String = "https://api.stepfun.com",
+        val model: String = "stepaudio-2.5-asr",
+        // auto | zh | en; 留空时不下发 language 字段, 服务端默认 auto
+        val language: String = "auto",
+        val sampleRate: Int = 16000,
+        // 每多少秒自动 flush 一次 (上传识别)。0 = 仅 stop() 时整体上传
+        val segmentDurationSec: Int = 30,
+        // 逆文本归一化 (Inverse Text Normalization): 把 "三百" -> "300" 等
+        val enableItn: Boolean = true,
+        // 是否返回词级时间戳 (rikkahub 当前不消费时间戳, 默认关闭节省 token)
+        val enableTimestamp: Boolean = false,
+        // 热词列表, 提升专有名词/术语识别准确率
+        val hotwords: List<String> = emptyList(),
+    ) : ASRProviderSetting() {
+        override fun copyProvider(
+            id: Uuid,
+            name: String,
+        ): ASRProviderSetting {
+            return this.copy(
+                id = id,
+                name = name,
+            )
+        }
+    }
+
+    @Serializable
+    @SerialName("dashscope")
+    data class DashScope(
+        override val id: Uuid = Uuid.random(),
+        override val name: String = "DashScope ASR",
+        val apiKey: String = "",
+        val websocketUrl: String = "wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
+        val model: String = "qwen3-asr-flash-realtime",
+        val language: String = "",
+        val sampleRate: Int = 16000,
+        val vadThreshold: Float = 0.0f,
+        val silenceDurationMs: Int = 400,
+    ) : ASRProviderSetting() {
+        override fun copyProvider(
+            id: Uuid,
+            name: String,
+        ): ASRProviderSetting {
+            return this.copy(
+                id = id,
+                name = name,
+            )
+        }
+    }
+
     companion object {
         val Types by lazy {
             listOf(
@@ -133,6 +204,9 @@ sealed class ASRProviderSetting {
                 SiliconFlow::class,
                 Volcengine::class,
                 MiMo::class,
+                DashScope::class,
+                Step::class,
+                DeepSeek::class,
             )
         }
     }

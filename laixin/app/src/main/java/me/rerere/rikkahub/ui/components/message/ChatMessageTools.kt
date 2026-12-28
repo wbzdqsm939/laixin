@@ -212,7 +212,6 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
     var showResult by remember { mutableStateOf(false) }
     var showDenyDialog by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(true) }
-    val eventBus: AppEventBus = koinInject()
     val scope = rememberCoroutineScope()
     val isPending = tool.approvalState is ToolApprovalState.Pending
     val isDenied = tool.approvalState is ToolApprovalState.Denied
@@ -283,12 +282,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             else -> stringResource(R.string.chat_message_tool_call_generic, ToolNaming.toDisplayName(tool.toolName))
         }
 
-        ToolNames.TTS -> {
-            val preview = arguments.getStringContent("text")?.let { text ->
-                if (text.length > 24) text.take(24) + "…" else text
-            } ?: ""
-            "Speaking: $preview"
-        }
+        ToolNames.TTS -> "语音消息"
 
         ToolNames.USE_SKILL -> {
             val skillName = arguments.getStringContent("name") ?: ""
@@ -353,7 +347,7 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
             (content?.jsonObject?.get("items")?.jsonArray?.isNotEmpty() == true)
 
         ToolNames.SCRAPE_WEB -> arguments.getStringContent("url") != null
-        ToolNames.TTS -> arguments.getStringContent("text") != null
+        ToolNames.TTS -> false
         ToolNames.ZIP_FILES, ToolNames.WRITE_FILES -> tool.isExecuted && content is JsonObject
         ToolNames.WORKSPACE_READ_FILE -> content.getStringContent("text") != null
         ToolNames.WORKSPACE_WRITE_FILE -> arguments.getStringContent("text") != null
@@ -486,13 +480,6 @@ fun ChainOfThoughtScope.ChatMessageToolStep(
                             text = url,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                        )
-                    }
-                    if (tool.toolName == ToolNames.TTS) {
-                        val text = arguments.getStringContent("text") ?: ""
-                        TtsVoiceBar(
-                            text = text,
-                            onReplay = { scope.launch { eventBus.emit(AppEvent.Speak(text)) } }
                         )
                     }
                     if ((tool.toolName == ToolNames.ZIP_FILES || tool.toolName == ToolNames.WRITE_FILES) && tool.isExecuted && content is JsonObject &&
@@ -951,19 +938,8 @@ private fun GenericToolPreview(
             )
 
             if (isMemoryOperation && memoryId != null) {
-                IconButton(
-                    onClick = {
-                        scope.launch {
-                            memoryRepo.deleteMemory(memoryId)
-                            onDismissRequest()
-                        }
-                    }
-                ) {
-                    Icon(
-                        imageVector = HugeIcons.Delete01,
-                        contentDescription = "Delete memory"
-                    )
-                }
+                // Historical receipts can outlive the originating assistant; never delete by naked ID.
+                Text("#$memoryId · 请在助手记忆库中管理", style = MaterialTheme.typography.labelSmall)
             }
         }
         FormItem(
@@ -1241,22 +1217,33 @@ private data class AskUserQuestion(
 )
 
 @Composable
+internal fun SpokenReply(tool: UIMessagePart.Tool) {
+    val text = tool.voiceText() ?: return
+    val eventBus: AppEventBus = koinInject()
+    val scope = rememberCoroutineScope()
+    androidx.compose.runtime.key(tool.toolCallId) {
+        TtsVoiceBar(text, tool.toolCallId) { scope.launch { eventBus.emit(AppEvent.Speak(text)) } }
+    }
+}
+
+@Composable
 private fun TtsVoiceBar(
     text: String,
+    token: String,
     onReplay: () -> Unit
 ) {
     val ttsState = LocalTTSState.current
     val playbackState by ttsState.playbackState.collectAsState()
     val isSpeaking by ttsState.isSpeaking.collectAsState()
 
-    val mine=VoiceOutput.owner==text
+    val mine=VoiceOutput.owner==token
     val measured=mine && playbackState.durationMs>0
     VoiceRow(false,if(measured) playbackState.durationMs.toLong() else (text.length*220L).coerceAtLeast(1000L),
         text,mine && playbackState.status==PlaybackStatus.Playing,!measured) {
         when {
             mine && playbackState.status==PlaybackStatus.Playing -> ttsState.pause()
             mine && isSpeaking -> ttsState.resume()
-            else -> {VoiceOutput.take(text);onReplay()}
+            else -> {VoiceOutput.take(token);onReplay()}
         }
     }
 }

@@ -216,6 +216,7 @@
   <string name="backup_page_import_operit1">Import from Operit 1 (Room backup)</string>
   <string name="backup_page_import_operit2">Import from Operit 2</string>
   <string name="backup_page_import_rikkahub">Import from RikkaHub</string>
+  <string name="backup_page_import_deepseek">Import from DeepSeek</string>
   <string name="backup_page_import_kelivo">Import from Kelivo</string>
     <string name="backup_kelivo_snapshot_note">Kelivo snapshot: only chats and versions are imported. Tools and attachments use placeholders. Tool arguments and results, providers, credentials and memory stores are excluded.</string>
   <string name="backup_page_other_app_import_desc">Reads chat history only. Settings and workspace files are not imported.</string>

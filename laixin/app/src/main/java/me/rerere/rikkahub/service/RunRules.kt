@@ -13,6 +13,11 @@ object RunRules {
         force || mode=="ask" -> "ask"
         else -> "auto"
     }
+    // Approval is not authorization. Disabled tools never reach this check. An interactive
+    // answer and a work-mode grant cannot be synthesized, including on resumed requests.
+    fun requiresConfirmation(tool: String, requested: Boolean, force: Boolean, auto: Boolean, scheduled: Boolean): Boolean =
+        tool == "request_work_mode" || tool == "ask_user" || ((scheduled || !auto) && (force || requested))
+
     fun outcome(owns:Boolean, denied:Boolean, failed:Boolean, pending:Boolean, artifact:Boolean, text:Boolean) = when {
         !owns -> "取消 · 会话已切换到其他消息"
         denied -> "已拒绝"

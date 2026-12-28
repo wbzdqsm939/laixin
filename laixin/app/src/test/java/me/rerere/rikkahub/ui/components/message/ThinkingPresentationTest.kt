@@ -52,4 +52,16 @@ class ThinkingPresentationTest {
         val text = UIMessagePart.Text("只有正文")
         assertEquals(listOf(MessagePartBlock.ContentBlock(text, 0)), listOf(text).groupMessageParts())
     }
+
+    @Test fun voiceBubbleIsOutsideToolCardAndPendingStaysInteractive() {
+        val voice = UIMessagePart.Tool("speech", "text_to_speech", """{"text":"不在标题展示"}""")
+        val sent = voice.copy(output = listOf(UIMessagePart.Text("""{"success":true}""")))
+        val pending = voice.copy(approvalState = me.rerere.ai.ui.ToolApprovalState.Pending)
+        val blocks = listOf(pending, sent, voice).groupMessageParts()
+        assertEquals(3, blocks.size)
+        assertEquals(MessagePartBlock.ContentBlock(sent, 1), blocks[1])
+        assertEquals("不在标题展示", sent.voiceText())
+        assertEquals(null, pending.voiceText())
+        assertEquals(null, sent.copy(approvalState = me.rerere.ai.ui.ToolApprovalState.Denied("否")).voiceText())
+    }
 }

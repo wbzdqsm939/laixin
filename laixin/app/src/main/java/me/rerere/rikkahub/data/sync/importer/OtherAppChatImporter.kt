@@ -49,6 +49,7 @@ enum class OtherAppBackupType {
     OPERIT2_SNAPSHOT,
     RIKKAHUB,
     KELIVO,
+    DEEPSEEK,
 }
 
 data class OtherAppChatPayload(
@@ -157,6 +158,7 @@ object OtherAppChatImporter {
         require(workDir.isDirectory || workDir.mkdirs())
         val kept = mutableSetOf<String>()
         val targets = when (type) {
+            OtherAppBackupType.DEEPSEEK -> setOf("manifest.json")
             OtherAppBackupType.KELIVO -> setOf("chats.json", "database/kelivo.db", "manifest.json")
             OtherAppBackupType.OPERIT1_ROOM -> setOf("app_database", "app_database-wal", "app_database-shm")
             OtherAppBackupType.OPERIT2_SNAPSHOT -> setOf("payload/runtime/data/database/operit2.sqlite")
@@ -164,12 +166,18 @@ object OtherAppChatImporter {
                 "rikka_hub.db", "rikka_hub-wal", "rikka_hub-shm", "rikka_hub.db-wal", "rikka_hub.db-shm",
             )
         }
-        if (type == OtherAppBackupType.RIKKAHUB || type == OtherAppBackupType.KELIVO) {
+        if (type == OtherAppBackupType.DEEPSEEK || type == OtherAppBackupType.RIKKAHUB || type == OtherAppBackupType.KELIVO) {
             // The snapshot may contain credentials; only the sanitized plan survives this block.
             val temp = java.nio.file.Files.createTempDirectory(workDir.toPath(), "chat-").toFile()
             try {
                 importStep(ChatImportIssue.ZIP) { scanZip(channel, archiveSize, targets, temp, type, kept, checkActive) }
                 checkActive()
+                if (type == OtherAppBackupType.DEEPSEEK) {
+                    checkImport("manifest.json" in kept, ChatImportIssue.MISSING)
+                    return importStep(ChatImportIssue.CONTENT) {
+                        DeepSeekArchive.read(temp, kept, assistantId, receiver, checkActive)
+                    }
+                }
                 if (type == OtherAppBackupType.RIKKAHUB) {
                     checkImport("rikka_hub.db" in kept, ChatImportIssue.MISSING)
                     return importStep(ChatImportIssue.DATABASE) {
@@ -199,7 +207,7 @@ object OtherAppChatImporter {
         }
         importStep(ChatImportIssue.ZIP) { scanZip(channel, archiveSize, targets, workDir, type, kept, checkActive) }
         return when (type) {
-            OtherAppBackupType.KELIVO -> error("Kelivo handled separately")
+            OtherAppBackupType.DEEPSEEK, OtherAppBackupType.KELIVO -> error("Kelivo handled separately")
             OtherAppBackupType.OPERIT1_ROOM -> {
                 require("app_database" in kept) { "Operit 1 Room database not found" }
                 parseRoom(File(workDir, "operit1.sqlite"), assistantId, type)
@@ -300,11 +308,17 @@ object OtherAppChatImporter {
                 }
             }
             require(compressed >= 0 && size >= 0 && localOffset >= 0)
-            if (name in targets) {
+            val deepSession = type == OtherAppBackupType.DEEPSEEK && DeepSeekArchive.sessionName(name)
+            if (name in targets || deepSession) {
                 require(kept.add(name)) { "Duplicate chat data entry" }
                 checkImport(flags and 1 == 0, ChatImportIssue.ENCRYPTED)
                 require(method == 0 || method == 8) { "Unsupported ZIP compression method" }
                 when {
+                    deepSession -> {
+                        checkImport(size in 1..(64L * MIB), ChatImportIssue.RECORD_SIZE)
+                        checkImport(size <= MAX_CHAT_DATABASE - dbBytes, ChatImportIssue.ENTRY_SIZE)
+                        dbBytes += size
+                    }
                     name == "manifest.json" -> checkImport(size <= 4 * MIB, ChatImportIssue.MANIFEST)
                     name == "chats.json" -> checkImport(size <= MAX_CHAT_ENTRY_BYTES, ChatImportIssue.ENTRY_SIZE)
                     type == OtherAppBackupType.RIKKAHUB || type == OtherAppBackupType.KELIVO -> {
@@ -318,7 +332,7 @@ object OtherAppChatImporter {
                 require(getInt(local, 0) == 0x04034b50) { "Invalid local ZIP header" }
                 require(getShort(local, 8) == method && getShort(local, 6) and 1 == 0)
                 val localName = readAt(channel, localOffset + 30L, getShort(local, 26))
-                require(localName.contentEquals(name.toByteArray(StandardCharsets.US_ASCII)))
+                require(localName.contentEquals(rest.copyOfRange(0, nameLength)))
                 val dataOffset = localOffset + 30L + localName.size + getShort(local, 28)
                 require(dataOffset >= 0 && compressed <= directoryOffset - dataOffset)
                 val fixed = File(workDir, fixedName(type, name))
@@ -399,6 +413,7 @@ object OtherAppChatImporter {
         ByteBuffer.wrap(bytes, offset, 8).order(ByteOrder.LITTLE_ENDIAN).long
 
     private fun fixedName(type: OtherAppBackupType, entry: String): String = when (type) {
+        OtherAppBackupType.DEEPSEEK -> DeepSeekArchive.fileName(entry)
         OtherAppBackupType.KELIVO -> when (entry) {
             "database/kelivo.db" -> "kelivo.sqlite"
             "manifest.json" -> "kelivo_manifest.json"

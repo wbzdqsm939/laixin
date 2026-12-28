@@ -128,7 +128,7 @@ internal class CustomAsrStateImpl(
         controller = provider?.let { createController(it) }
         if (controller == null) {
             idleState.value = ASRState()
-            Log.w(ASR_TAG, "updateProvider: provider 为空或不合法, controller 未创建, provider=$provider")
+            Log.w(ASR_TAG, "updateProvider: provider 为空或不合法, controller 未创建, provider=${provider?.name}")
         }
     }
  
@@ -207,6 +207,12 @@ internal class CustomAsrStateImpl(
                     VolcengineASRController(context, httpClient, provider)
                 }
 
+                is ASRProviderSetting.DeepSeek -> if (provider.apiKey.isBlank()) null else
+                    me.rerere.asr.providers.DeepSeekASRController(context, httpClient, provider)
+                is ASRProviderSetting.DashScope -> if (provider.apiKey.isBlank()) null else
+                    me.rerere.asr.providers.DashScopeASRController(context, httpClient, provider)
+                is ASRProviderSetting.Step -> if (provider.apiKey.isBlank()) null else
+                    me.rerere.asr.providers.StepASRController(context, httpClient, provider)
                 is ASRProviderSetting.MiMo -> {
                     if (provider.apiKey.isBlank()) {
                         Log.w(ASR_TAG, "createController: MiMo apiKey 为空")
@@ -216,7 +222,7 @@ internal class CustomAsrStateImpl(
                 }
             }
         } catch (e: Exception) {
-            Log.e(ASR_TAG, "createController: 创建 ASRController 失败, provider=$provider", e)
+            Log.e(ASR_TAG, "createController: 创建 ASRController 失败, provider=${provider?.name}", e)
             null
         }
     }

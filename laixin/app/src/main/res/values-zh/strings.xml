@@ -212,6 +212,7 @@
   <string name="backup_page_import_operit1">从 Operit 1（Room 备份）导入</string>
   <string name="backup_page_import_operit2">从 Operit 2 导入</string>
   <string name="backup_page_import_rikkahub">从 RikkaHub 导入</string>
+  <string name="backup_page_import_deepseek">从 DeepSeek 导入</string>
   <string name="backup_page_import_kelivo">从 Kelivo 导入</string>
     <string name="backup_kelivo_snapshot_note">这是 Kelivo 快照。仅导入聊天及其版本，工具调用和附件以文字占位。不会导入工具参数与结果、服务商配置、密钥或独立记忆库。</string>
   <string name="backup_page_other_app_import_desc">只读取聊天记录，其他设置和工作区文件不导入</string>

@@ -96,6 +96,7 @@ private fun otherAppType(value: String): OtherAppBackupType? = when (value) {
     "other:operit2" -> OtherAppBackupType.OPERIT2_SNAPSHOT
     "other:rikkahub" -> OtherAppBackupType.RIKKAHUB
     "other:kelivo" -> OtherAppBackupType.KELIVO
+    "other:deepseek" -> OtherAppBackupType.DEEPSEEK
     else -> null
 }
 
@@ -104,6 +105,7 @@ private fun otherAppLabel(type: OtherAppBackupType): Int = when (type) {
     OtherAppBackupType.OPERIT2_SNAPSHOT -> R.string.backup_page_import_operit2
     OtherAppBackupType.RIKKAHUB -> R.string.backup_page_import_rikkahub
     OtherAppBackupType.KELIVO -> R.string.backup_page_import_kelivo
+    OtherAppBackupType.DEEPSEEK -> R.string.backup_page_import_deepseek
 }
 
 private fun Context.backupName(uri: Uri): String {
@@ -572,6 +574,7 @@ fun ImportExportTab(
                     "other:operit2" to R.string.backup_page_import_operit2,
                     "other:rikkahub" to R.string.backup_page_import_rikkahub,
                     "other:kelivo" to R.string.backup_page_import_kelivo,
+                    "other:deepseek" to R.string.backup_page_import_deepseek,
                 ).forEach { (source, title) ->
                     item(
                         onClick = if (!busy) {
@@ -633,6 +636,9 @@ fun ImportExportTab(
                     }
                     if (plan.chats == 0) {
                         Text(if (payload.total.chats == 0) "备份中没有会话。" else "没有可新增的会话，无需重复导入。")
+                    }
+                    if (selected.source == OtherAppBackupType.DEEPSEEK) {
+                        Text("DeepSeek 第 3 版 · 只迁移当前分支，保留正文、思考和时间；附件及工具共 ${payload.placeholderParts} 个片段仅作文字占位。不导入账号、密钥或其它分支。")
                     }
                     payload.rikkaSchema?.let { version ->
                         Text("源数据库版本：$version。备份中的 ${payload.placeholderParts} 个媒体、工具或不支持的片段以文字占位，不迁移工具参数、结果、设置和密钥。")

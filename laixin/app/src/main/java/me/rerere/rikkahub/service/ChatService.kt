@@ -944,6 +944,8 @@ class ChatService(
                     val live = settingsStore.settingsFlow.value
                     val current = live.getAssistantById(assistant.id)
                     (owner?.valid() != false) && current != null && current.toolRules == assistant.toolRules &&
+                        current.useGlobalMemory == assistant.useGlobalMemory && current.enableMemory == assistant.enableMemory &&
+                        live.autoApproveAllTools == settings.autoApproveAllTools &&
                         current.workspaceId == assistant.workspaceId && live.forceConfirmToolCalls == settings.forceConfirmToolCalls &&
                         current.workModeEnabled == assistant.workModeEnabled && current.mcpServers == assistant.mcpServers &&
                         current.externalMemoryIds == assistant.externalMemoryIds &&
@@ -955,11 +957,6 @@ class ChatService(
                 assistant = assistant,
                 conversationSystemPrompt = conversation.customSystemPrompt,
                 workspaceCwd = conversation.workspaceCwd,
-                memories = if (assistant.useGlobalMemory) {
-                    memoryRepository.getGlobalMemories()
-                } else {
-                    memoryRepository.getMemoriesOfAssistant(assistant.id.toString())
-                },
                 inputTransformers = buildList {
                     // 压缩开启时不再单独插 <time_reminder>：每条消息末尾已经带 <current_time>，
                     // 这条提醒多余且会随消息位置变化，让请求前缀对不上，缓存全灭。
@@ -975,7 +972,7 @@ class ChatService(
                 },
                 outputTransformers = outputTransformers,
                 tools = buildList {
-                    if (settings.enableWebSearch) {
+                    if (settings.enableWebSearch && me.rerere.ai.provider.BuiltInTools.Search !in model.tools) {
                         addAll(createSearchTools(settings))
                     }
 addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tools.ToolInvocationContext(
@@ -1131,6 +1128,24 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
 
             owner?.inspect(finalConversation)
             if(owner!=null) return@onSuccess
+            if (assistant.enableMemory && messageRange == null) {
+                val reply = finalConversation.currentMessages.lastOrNull()
+                if (reply != null && reply.role == MessageRole.ASSISTANT && reply.toText().isNotBlank() &&
+                    reply.getTools().all { it.isExecuted }) {
+                    appScope.launch(Dispatchers.IO) {
+                        try {
+                            if (!memoryRepository.noteTurn(assistant, conversationId.toString(), reply)) return@launch
+                            kotlinx.coroutines.delay(60_000)
+                            if (session.getJob()?.isActive == true) return@launch
+                            val current = conversationRepo.getConversationById(conversationId) ?: return@launch
+                            if (current.currentMessages.lastOrNull()?.id == reply.id) {
+                                memoryRepository.dream(assistant, current, providerManager)
+                            }
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { Log.w(TAG, "记忆整理未完成，原聊天不受影响") }
+                    }
+                }
+            }
             // 自动唤起网易云音乐：扫描刚完成的 assistant 文本中的 orpheus:// scheme
             try {
                 val lastAssistantMessage = finalConversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT }

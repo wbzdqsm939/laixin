@@ -79,6 +79,7 @@ class AssistantVM(
             val obServers = settings.externalMemories.mapNotNull { it.mcpServerId }.toSet() +
                 settings.mcpServers.filter { server -> server.commonOptions.tools.any { it.name == "breath_search" } }.map { it.id }
             val copiedAssistant = assistant.copy(
+                useGlobalMemory = false,
                 externalMemoryIds = emptySet(),
                 mcpServers = assistant.mcpServers - obServers,
                 id = kotlin.uuid.Uuid.random(),

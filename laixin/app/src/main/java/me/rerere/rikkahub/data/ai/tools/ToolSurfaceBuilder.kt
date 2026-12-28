@@ -49,19 +49,7 @@ class ToolSurfaceBuilder(
         workspaceCwd: String? = null,
     ): List<Tool> = buildList {
         // Memory tools - mirror GenerationHandler: only when the assistant has memory enabled.
-        if (assistant.enableMemory) {
-            val memoryAssistantId = if (assistant.useGlobalMemory) {
-                MemoryRepository.GLOBAL_MEMORY_ID
-            } else {
-                assistant.id.toString()
-            }
-            addAll(buildMemoryTools(
-                json = json,
-                onCreation = { content -> memoryRepository.addMemory(memoryAssistantId, content) },
-                onUpdate = { id, content -> memoryRepository.updateContent(id, content) },
-                onDelete = { id -> memoryRepository.deleteMemory(id) },
-            ))
-        }
+        addAll(buildMemoryTools(memoryRepository, assistant, invocationContext.callerConversationId.orEmpty()))
         if (settings.enableWebSearch) {
             addAll(createSearchTools(settings))
         }

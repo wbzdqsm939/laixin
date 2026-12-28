@@ -553,6 +553,7 @@ private fun MessagePartsBlock(
                         }
                     }
  
+                    is UIMessagePart.Tool -> SpokenReply(part)
                     is UIMessagePart.Audio -> {
                         AudioPlayerBubble(url = part.url, isUser=role==MessageRole.USER)
                     }

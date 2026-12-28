@@ -6,103 +6,44 @@
 
 package me.rerere.rikkahub.data.ai.tools
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
+import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.rikkahub.data.model.AssistantMemory
-import me.rerere.rikkahub.utils.toLocalString
-import java.time.LocalDate
+import me.rerere.rikkahub.data.model.Assistant
+import me.rerere.rikkahub.data.repository.MemoryRepository
+import me.rerere.rikkahub.data.repository.memoryScope
 
-fun buildMemoryTools(
-    json: Json,
-    onCreation: suspend (String) -> AssistantMemory,
-    onUpdate: suspend (Int, String) -> AssistantMemory,
-    onDelete: suspend (Int) -> Unit
-): List<Tool> = listOf(
-    Tool(
-        name = "memory_tool",
-        description = """
-            The memory tool stores long-term information across conversations.
-            Use `action` to control the operation: `create` (add), `edit` (update), `delete` (remove).
-            - No relevant record: `create` + `content`
-            - Existing relevant record: `edit` + `id` + `content`
-            - Outdated/irrelevant record: `delete` + `id`
-            Memories will automatically appear in the <memories> tag in later conversations.
-            Do not store sensitive information (e.g., ethnicity, religion, sexual orientation, political views, sex life, criminal records).
-            You may store: preferred name, preferences, plans, work-related notes, chat style preferences, first chat time, etc.
-            Do not show memory content directly in the conversation unless the user explicitly asks.
-            Today is ${LocalDate.now().toLocalString(true)}.
-            Similar memories should be merged; prefer updating existing records.
-
-            Examples:
-            {"action":"create","content":"User prefers brief replies and is more active on weekends."}
-            {"action":"edit","id":12,"content":"User’s preferred name updated to “A-Xing”, prefers Chinese replies."}
-            {"action":"delete","id":7}
-        """.trimIndent(),
-        parameters = {
-            InputSchema.Obj(
-                properties = buildJsonObject {
-                    put("action", buildJsonObject {
-                        put("type", "string")
-                        put(
-                            "enum",
-                            buildJsonArray {
-                                add("create")
-                                add("edit")
-                                add("delete")
-                            }
-                        )
-                        put("description", "Operation to perform: create, edit, or delete")
-                    })
-                    put("id", buildJsonObject {
-                        put("type", "integer")
-                        put("description", "The id of the memory record (required for edit/delete)")
-                    })
-                    put("content", buildJsonObject {
-                        put("type", "string")
-                        put("description", "The content of the memory record (required for create/edit)")
-                    })
-                },
-                required = listOf("action")
-            )
-        },
-        execute = {
-            val params = it.jsonObject
-            val action = params["action"]?.jsonPrimitive?.contentOrNull ?: error("action is required")
-            val payload = when (action) {
-                "create" -> {
-                    val content = params["content"]?.jsonPrimitive?.contentOrNull ?: error("content is required")
-                    json.encodeToJsonElement(AssistantMemory.serializer(), onCreation(content))
-                }
-
-                "edit" -> {
-                    val id = params["id"]?.jsonPrimitive?.intOrNull ?: error("id is required")
-                    val content = params["content"]?.jsonPrimitive?.contentOrNull ?: error("content is required")
-                    json.encodeToJsonElement(AssistantMemory.serializer(), onUpdate(id, content))
-                }
-
-                "delete" -> {
-                    val id = params["id"]?.jsonPrimitive?.intOrNull ?: error("id is required")
-                    onDelete(id)
-                    buildJsonObject {
-                        put("success", true)
-                        put("id", id)
-                    }
-                }
-
-                else -> error("unknown action: $action, must be one of [create, edit, delete]")
-            }
-            listOf(UIMessagePart.Text(payload.toString()))
+internal suspend fun buildMemoryTools(repo: MemoryRepository, assistant: Assistant, chat: String): List<Tool> {
+    if (!assistant.enableMemory || !repo.allowed(assistant)) return emptyList()
+    val opts = repo.book(assistant.memoryScope).options
+    val actions = buildList {
+        if (opts.recall) add("search")
+        if (opts.write) {
+            add("create")
+            if (opts.pin) addAll(listOf("pin", "unpin"))
+            if (opts.revise) addAll(listOf("edit", "merge", "archive", "delete"))
         }
-    )
-)
+    }
+    if (actions.isEmpty()) return emptyList()
+    return listOf(Tool(
+        name = "memory_tool",
+        description = buildString {
+            appendLine("本助手的长期记忆。search 用 content 检索普通记忆。create 用 content 记录值得保留的用户信息、我的决定/承诺或共同经历。")
+            if (opts.pin && opts.write) appendLine("可自主选择少量重要内容设为常驻：create 设 pinned=true，或 pin/unpin 加 id。其余按对话召回。")
+            appendLine("edit 用 id 和 content。merge 用 id、other_id 和合并后的 content，后者归档。archive/delete 只归档。不得猜测编号、改动画像或锁定项。")
+            appendLine("不要重复记录、存储凭证、敏感信息或虚构经历。仅在用户明确要求时展示原文。")
+            if (opts.write) append(opts.guidance())
+        },
+        parameters = {
+            InputSchema.Obj(properties = buildJsonObject {
+                putJsonObject("action") { put("type", "string"); putJsonArray("enum") { actions.forEach { add(it) } } }
+                putJsonObject("content") { put("type", "string") }
+                putJsonObject("id") { put("type", "integer") }
+                putJsonObject("other_id") { put("type", "integer") }
+                if (opts.pin) putJsonObject("pinned") { put("type", "boolean") }
+            }, required = listOf("action"))
+        },
+        execute = { input -> listOf(UIMessagePart.Text(repo.perform(assistant, chat, input.jsonObject).toString())) }
+    ))
+}

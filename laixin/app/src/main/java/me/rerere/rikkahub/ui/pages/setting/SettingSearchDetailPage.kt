@@ -220,6 +220,34 @@ private fun SearchServiceOptionsEditor(
         is SearchServiceOptions.GrokOptions -> {
             GrokOptions(options) { onUpdateOptions(it) }
         }
+        is SearchServiceOptions.KimiOptions -> {
+            me.rerere.rikkahub.ui.pages.setting.components.SpeechField("API Key", options.apiKey) {
+                onUpdateOptions(options.copy(apiKey = it))
+            }
+            me.rerere.rikkahub.ui.pages.setting.components.SpeechField("服务地址", options.baseUrl) {
+                onUpdateOptions(options.copy(baseUrl = it))
+            }
+        }
+        is SearchServiceOptions.DeepSeekOptions -> {
+            me.rerere.rikkahub.ui.pages.setting.components.SpeechField("API Key", options.apiKey) {
+                onUpdateOptions(options.copy(apiKey = it))
+            }
+        }
+        is SearchServiceOptions.DoubaoOptions -> {
+            me.rerere.rikkahub.ui.pages.setting.components.SpeechField("API Key", options.apiKey) {
+                onUpdateOptions(options.copy(apiKey = it))
+            }
+            me.rerere.search.DoubaoSearchMode.entries.forEach { mode ->
+                androidx.compose.material3.TextButton(onClick = { onUpdateOptions(options.copy(mode = mode)) }) {
+                    Text((if (mode == options.mode) "✓ " else "") + if (mode.name == "GLOBAL") "全网搜索" else "自定义搜索")
+                }
+            }
+        }
+        is SearchServiceOptions.SerperOptions -> {
+            me.rerere.rikkahub.ui.pages.setting.components.SpeechField("API Key", options.apiKey) {
+                onUpdateOptions(options.copy(apiKey = it))
+            }
+        }
         is SearchServiceOptions.TinyfishOptions -> {
             TinyfishOptions(options) { onUpdateOptions(it) }
         }

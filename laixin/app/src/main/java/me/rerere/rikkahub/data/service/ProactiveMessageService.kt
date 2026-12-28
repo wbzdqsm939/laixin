@@ -233,9 +233,8 @@ internal class LetterDelivery(private val context: Context) : KoinComponent {
                 appendLine(if (assistant.allowConversationSystemPrompt) conversation.customSystemPrompt?.takeIf { it.isNotBlank() }
                     ?: assistant.systemPrompt else assistant.systemPrompt)
                 if (assistant.enableMemory) {
-                    val memories = if (assistant.useGlobalMemory) memoryRepository.getGlobalMemories()
-                        else memoryRepository.getMemoriesOfAssistant(assistant.id.toString())
-                    appendLine(memories.takeLast(40).joinToString("\n") { it.content }.take(3000))
+                    val memories = memoryRepository.recall(assistant, history, settings, providerManager, remote = false)
+                    appendLine(me.rerere.rikkahub.data.ai.buildMemoryPrompt(memories))
                 }
                 appendLine("这是一次主动联系机会。尊重用户的休息、取消或拒绝，不要催促或复述上一条消息。")
                 appendLine("没有合适的新内容、对方说过不需要或事情已取消时，只回复 [PASS]。只输出给用户的消息。")

@@ -136,6 +136,12 @@ class GenerationHandler(
                     .filterIsInstance<UIMessagePart.Text>().joinToString("\n") { it.text }
             }
         } else ""
+        fun confirm(name: String, requested: Boolean) = RunRules.requiresConfirmation(
+            name, requested, settings.forceConfirmToolCalls, settings.autoApproveAllTools, scheduledRun
+        )
+        val memoryTools = buildMemoryTools(memoryRepo, assistant, conversationId.orEmpty())
+        val localRecall = memories ?: memoryRepo.recall(assistant, messages, settings, providerManager,
+            remote = !scheduledRun && lastUser != null)
         val guard = FailureGuard()
         var finalOnly = false
         var stalled = false
@@ -148,25 +154,7 @@ class GenerationHandler(
  
             val toolsInternal = buildList {
                 Log.i(TAG, "generateInternal: preparing tools")
-                if (assistant?.enableMemory == true) {
-                    val memoryAssistantId = if (assistant.useGlobalMemory) {
-                        MemoryRepository.GLOBAL_MEMORY_ID
-                    } else {
-                        assistant.id.toString()
-                    }
-                    buildMemoryTools(
-                        json = json,
-                        onCreation = { content ->
-                            memoryRepo.addMemory(memoryAssistantId, content)
-                        },
-                        onUpdate = { id, content ->
-                            memoryRepo.updateContent(id, content)
-                        },
-                        onDelete = { id ->
-                            memoryRepo.deleteMemory(id)
-                        }
-                    ).let(this::addAll)
-                }
+                addAll(memoryTools)
                 // 文件写入工具 - AI可直接将文件内容写入设备或打包ZIP
                 add(buildWriteFilesTool(conversationId))
                 addAll(tools)
@@ -224,7 +212,7 @@ class GenerationHandler(
                     providerImpl = providerImpl,
                     provider = provider,
                     tools = if (finalOnly) emptyList() else toolsInternal,
-                    memories = memories ?: emptyList(),
+                    memories = localRecall,
                     stream = assistant.streamOutput,
                     processingStatus = processingStatus,
                     conversationSystemPrompt = conversationSystemPrompt,
@@ -279,30 +267,13 @@ class GenerationHandler(
                 var hasPendingApproval = false
                 val updatedTools = tools.map { tool ->
                     val toolDef = toolsInternal.find { it.name == tool.toolName }
-                    val isWorkModeRequest = (scheduledRun && toolDef?.needsApproval==true) || toolDef?.needsApproval==true || settings.forceConfirmToolCalls || tool.toolName == me.rerere.rikkahub.data.ai.tools.WorkMode.REQUEST_TOOL_NAME ||
-                        (tool.toolName=="generate_image" && (toolDef?.needsApproval==true || settings.forceConfirmToolCalls))
                     when {
-                        // 工作模式申请：必须用户本人点「同意」，全局「自动批准所有工具」也跳不过去。
-                        // 这是权限边界，不是普通工具调用，不能被懒人模式顺手放过。
-                        isWorkModeRequest && tool.approvalState is ToolApprovalState.Auto -> {
+                        confirm(tool.toolName, toolDef?.needsApproval == true) && tool.approvalState is ToolApprovalState.Auto -> {
                             hasPendingApproval = true
                             tool.copy(approvalState = ToolApprovalState.Pending,metadata=JsonObject(tool.metadata.orEmpty()+buildJsonObject {
                                 if(scheduledRun) put("laixinRun",JsonPrimitive(messages.lastOrNull { it.role==MessageRole.USER }?.id.toString()))
                                 if(tool.toolName=="generate_image") put("laixinImage",JsonPrimitive(settings.imageStamp(assistant)))
                             }))
-                        }
-                        isWorkModeRequest && tool.approvalState is ToolApprovalState.Pending -> {
-                            hasPendingApproval = true
-                            tool
-                        }
-
-                        // Auto-approve everything (lazy mode) -> skip approval
-                        settings.autoApproveAllTools -> tool
-
-                        // Tool needs approval (or global force confirm) and state is Auto -> set to Pending
-                        (settings.forceConfirmToolCalls || toolDef?.needsApproval == true) && tool.approvalState is ToolApprovalState.Auto -> {
-                            hasPendingApproval = true
-                            tool.copy(approvalState = ToolApprovalState.Pending)
                         }
                         // State is Pending -> keep waiting
                         tool.approvalState is ToolApprovalState.Pending -> {
@@ -395,7 +366,7 @@ class GenerationHandler(
                             }
                             check(args is JsonObject) { "工具参数必须为对象" }
                             check(validTools()) { "权限或任务已变化，请重新发起" }
-                            if(toolDef.needsApproval || settings.forceConfirmToolCalls) {
+                            if (confirm(toolDef.name, toolDef.needsApproval)) {
                                 check(tool.approvalState is ToolApprovalState.Approved) { "请先确认工具请求" }
                             }
                             Log.i(TAG, "generateText: executing tool ${toolDef.name}")

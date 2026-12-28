@@ -8,6 +8,15 @@ package me.rerere.rikkahub.ui.components.message
 
 import androidx.compose.ui.util.fastForEachIndexed
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.rikkahub.data.ai.receipt
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
+internal fun UIMessagePart.Tool.voiceText(): String? {
+    if (toolName != "text_to_speech" || !isExecuted || receipt() in setOf("failed", "denied", "pending")) return null
+    val json = inputAsJson() as? JsonObject ?: return null
+    return (json["text"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+}
 
 /**
  * 思考步骤类型，用于分组 Reasoning 和 Tool
@@ -53,6 +62,11 @@ fun List<UIMessagePart>.groupMessageParts(): List<MessagePartBlock> {
             }
 
             is UIMessagePart.Tool -> {
+                if (part.voiceText() != null) {
+                    flushThinkingSteps()
+                    result.add(MessagePartBlock.ContentBlock(part, index))
+                    return@fastForEachIndexed
+                }
                 if (currentThinkingSteps.lastOrNull() is ThinkingStep.ReasoningStep) flushThinkingSteps()
                 currentThinkingSteps.add(ThinkingStep.ToolStep(part))
             }

@@ -117,7 +117,7 @@ fun SettingSearchPage(vm: SettingVM = koinViewModel()) {
                     add(toIndex, removeAt(fromIndex))
                 }
                 vm.updateSettings(
-                    settings.copy(searchServices = newServices)
+                    settings.withSearchList(newServices)
                 )
             }
         }
@@ -147,7 +147,7 @@ fun SettingSearchPage(vm: SettingVM = koinViewModel()) {
                                 val newServices = settings.searchServices.toMutableList()
                                 newServices.removeAt(index)
                                 vm.updateSettings(
-                                    settings.copy(searchServices = newServices)
+                                    settings.withSearchList(newServices)
                                 )
                             }
                         },
@@ -186,9 +186,7 @@ fun SettingSearchPage(vm: SettingVM = koinViewModel()) {
             onConfirm = { options ->
                 showAddDialog = false
                 vm.updateSettings(
-                    settings.copy(
-                        searchServices = listOf(options) + settings.searchServices
-                    )
+                    settings.withSearchList(listOf(options) + settings.searchServices)
                 )
                 scope.launch {
                     lazyListState.animateScrollToItem(0)
@@ -413,4 +411,13 @@ private fun CommonOptions(
             }
         }
     }
+}
+
+/** Keep the selected provider by stable ID, not by the obsolete row position. */
+private fun me.rerere.rikkahub.data.datastore.Settings.withSearchList(next: List<SearchServiceOptions>):
+    me.rerere.rikkahub.data.datastore.Settings {
+    val current = searchServices.getOrNull(searchServiceSelected)?.id
+    val index = next.indexOfFirst { it.id == current }
+    return copy(searchServices = next, searchServiceSelected = index.coerceAtLeast(0),
+        enableWebSearch = enableWebSearch && index >= 0)
 }

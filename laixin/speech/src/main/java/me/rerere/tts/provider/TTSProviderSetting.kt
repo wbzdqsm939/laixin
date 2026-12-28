@@ -213,6 +213,96 @@ sealed class TTSProviderSetting {
         }
     }
 
+    @Serializable
+    @SerialName("deepseek")
+    data class DeepSeek(
+        override val id: Uuid = Uuid.random(),
+        override val name: String = "DeepSeek TTS",
+        val apiKey: String = "",
+        val baseUrl: String = "https://api.deepseek.com",
+        // stella (女声, 默认) | tide (男声)
+        val voiceId: String = "stella",
+    ) : TTSProviderSetting() {
+        override fun copyProvider(id: Uuid, name: String): TTSProviderSetting =
+            copy(id = id, name = name)
+    }
+
+    @Serializable
+    @SerialName("step")
+    data class Step(
+        override var id: Uuid = Uuid.random(),
+        override var name: String = "Step TTS",
+        val apiKey: String = "",
+        val baseUrl: String = "https://api.stepfun.com",
+        // step-tts-mini | step-tts-vivid | stepaudio-2.5-tts | step-tts-2
+        val model: String = "step-tts-mini",
+        // 完整 voice-id 列表见开发指南; 默认值与官方 SDK 一致
+        val voice: String = "elegantgentle-female",
+        // mp3 | wav | pcm | opus | flac; 注意 StepFun API 使用 camelCase 字段名
+        val responseFormat: String = "mp3",
+        // 0.5 - 2.0, 1.0 为正常语速
+        val speed: Float = 1.0f,
+        // 0.1 - 2.0, 1.0 为正常音量
+        val volume: Float = 1.0f,
+        // 8000 | 16000 | 22050 | 24000
+        val sampleRate: Int = 24000,
+        // 仅 stepaudio-2.5-tts 生效; ≤200 字符, 留空时不下发
+        val instruction: String = "",
+    ) : TTSProviderSetting() {
+        override fun copyProvider(
+            id: Uuid,
+            name: String,
+        ): TTSProviderSetting {
+            return this.copy(
+                id = id,
+                name = name,
+            )
+        }
+    }
+
+    @Serializable
+    @SerialName("fish-audio")
+    data class FishAudio(
+        override var id: Uuid = Uuid.random(),
+        override var name: String = "Fish Audio TTS",
+        val apiKey: String = "",
+        val baseUrl: String = "https://api.fish.audio",
+        val model: String = "s2.1-pro",
+        val referenceId: String = "",
+        val temperature: Float = 0.7f,
+        val speed: Float = 1.0f,
+        val format: String = "mp3",
+        val topP: Float = 0.7f,
+        val chunkLength: Int = 300,
+        val normalize: Boolean = true,
+        val latency: String = "normal",
+    ) : TTSProviderSetting() {
+        override fun copyProvider(
+            id: Uuid,
+            name: String,
+        ): TTSProviderSetting {
+            return this.copy(
+                id = id,
+                name = name,
+            )
+        }
+    }
+
+    @Serializable
+    @SerialName("volcengine")
+    data class Volcengine(
+        override val id: Uuid = Uuid.random(),
+        override val name: String = "Volcengine TTS",
+        val apiKey: String = "",
+        val baseUrl: String = "https://openspeech.bytedance.com",
+        val resourceId: String = "seed-tts-2.0",
+        val speaker: String = "zh_female_vv_uranus_bigtts",
+        val speechRate: Int = 0,
+    ) : TTSProviderSetting() {
+        override fun copyProvider(id: Uuid, name: String): TTSProviderSetting =
+            copy(id = id, name = name)
+    }
+
     companion object {
         val Types by lazy {
             listOf(
@@ -224,6 +314,10 @@ sealed class TTSProviderSetting {
                 Groq::class,
                 XAI::class,
                 MiMo::class,
+                Volcengine::class,
+                FishAudio::class,
+                Step::class,
+                DeepSeek::class,
                 ElevenLabs::class,
             )
         }

@@ -8,6 +8,8 @@ package me.rerere.ai.provider.providers
 
 import android.content.Context
 import android.util.Log
+import me.rerere.ai.ui.UIMessageAnnotation
+import me.rerere.ai.provider.BuiltInTools
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -123,7 +125,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             .configureReferHeaders(providerSetting.baseUrl)
             .build()
 
-        Log.i(TAG, "generateText: ${json.encodeToString(requestBody)}")
+
 
         val response = client.newCall(request).await()
         if (!response.isSuccessful) {
@@ -171,26 +173,30 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             .configureReferHeaders(providerSetting.baseUrl)
             .build()
 
-        Log.i(TAG, "streamText: ${json.encodeToString(requestBody)}")
-
-        requestBody["messages"]!!.jsonArray.forEach {
-            Log.i(TAG, "streamText: $it")
-        }
-
         val listener = object : EventSourceListener() {
+            private val remoteBlocks = mutableSetOf<Int>()
+            private val citations = linkedSetOf<UIMessageAnnotation>()
             override fun onEvent(
                 eventSource: EventSource,
                 id: String?,
                 type: String?,
                 data: String
             ) {
-                Log.d(TAG, "onEvent: type=$type, data=$data")
+
                 if (data == "[DONE]") {
                     return
                 }
 
                 val dataJson = json.parseToJsonElement(data).jsonObject
-                val deltaMessage = parseMessage(buildJsonArray {
+                val blockIndex = dataJson["index"]?.jsonPrimitive?.intOrNull
+                if (blockIndex != null) {
+                    val kind = (dataJson["content_block"] as? JsonObject)?.get("type")?.jsonPrimitive?.contentOrNull
+                    if (kind == "server_tool_use") remoteBlocks.add(blockIndex)
+                    if (type == "content_block_stop") remoteBlocks.remove(blockIndex)
+                    // Server tool arguments are not executable local tool calls.
+                    if (blockIndex in remoteBlocks) return
+                }
+                val parsed = parseMessage(buildJsonArray {
                     val contentBlockObj = dataJson["content_block"]?.jsonObject
                     val deltaObj = dataJson["delta"]?.jsonObject
                     if (contentBlockObj != null) {
@@ -200,6 +206,10 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                         add(deltaObj)
                     }
                 })
+                val deltaMessage = if (parsed.annotations.isEmpty()) parsed else {
+                    citations.addAll(parsed.annotations)
+                    parsed.copy(annotations = citations.toList())
+                }
                 val tokenUsage = parseTokenUsage(dataJson)
                 val messageChunk = MessageChunk(
                     id = id ?: "",
@@ -336,14 +346,23 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
             }
 
             // 处理工具
-            if (params.model.abilities.contains(ModelAbility.TOOL) && params.tools.isNotEmpty()) {
+            val nativeSearch = BuiltInTools.Search in params.model.tools
+            val clientTools = params.tools.filter {
+                ModelAbility.TOOL in params.model.abilities && (!nativeSearch || it.name != "web_search")
+            }
+            if (nativeSearch || clientTools.isNotEmpty()) {
                 putJsonArray("tools") {
-                    params.tools.forEachIndexed { index, tool ->
+                    if (nativeSearch) add(buildJsonObject {
+                        put("type", "web_search_20250305")
+                        put("name", "web_search")
+                        put("max_uses", 5)
+                    })
+                    clientTools.forEachIndexed { index, tool ->
                         add(buildJsonObject {
                             put("name", tool.name)
                             put("description", tool.description)
                             put("input_schema", json.encodeToJsonElement(tool.parameters()))
-                            if (providerSetting.promptCaching && index == params.tools.lastIndex) {
+                            if (providerSetting.promptCaching && index == clientTools.lastIndex) {
                                 put("cache_control", cacheControlEphemeral(providerSetting.promptCacheTtl))
                             }
                         })
@@ -516,12 +535,28 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
     private fun parseMessage(content: JsonArray): UIMessage {
         val parts = mutableListOf<UIMessagePart>()
 
+        val citations = linkedSetOf<UIMessageAnnotation>()
+        fun cite(value: Any?) {
+            val source = value as? JsonObject ?: return
+            val url = (source["url"] as? JsonPrimitive)?.contentOrNull ?: return
+            if (url.startsWith("https://") || url.startsWith("http://")) {
+                citations += UIMessageAnnotation.UrlCitation((source["title"] as? JsonPrimitive)?.contentOrNull ?: url, url)
+            }
+        }
         content.forEach { contentBlock ->
             val block = contentBlock.jsonObject
             val type = block["type"]?.jsonPrimitive?.contentOrNull
 
             when (type) {
+                "citations_delta" -> cite(block["citation"])
+                "web_search_tool_result" -> {
+                    val result = block["content"] as? JsonObject
+                    if (result?.get("type")?.jsonPrimitive?.contentOrNull == "web_search_tool_result_error") {
+                        parts.add(UIMessagePart.Text("[Claude 内置搜索暂不可用]\n"))
+                    }
+                }
                 "text", "text_delta" -> {
+                    (block["citations"] as? JsonArray)?.forEach(::cite)
                     val text = block["text"]?.jsonPrimitive?.contentOrNull ?: ""
                     if (text.isNotEmpty()) {
                         parts.add(UIMessagePart.Text(text))
@@ -548,7 +583,7 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
 
                 "redacted_thinking" -> {
                     val data = block["data"]?.jsonPrimitiveOrNull?.contentOrNull
-                    println(data)
+                    // Redacted blocks must stay out of logs.
                 }
 
                 "tool_use" -> {
@@ -581,7 +616,8 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
 
         return UIMessage(
             role = MessageRole.ASSISTANT,
-            parts = parts
+            parts = parts,
+            annotations = citations.toList()
         )
     }
 

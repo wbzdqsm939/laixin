@@ -604,7 +604,7 @@ class LocalTools(
             tools.add(createCalendarTool(context))
         }
         if (options.contains(LocalToolOption.SearchChatHistory)) {
-            tools.add(me.rerere.rikkahub.data.ai.tools.local.searchChatHistoryTool(appDatabase))
+            tools.add(me.rerere.rikkahub.data.ai.tools.local.searchChatHistoryTool(appDatabase, invocationContext.callerAssistantId))
         }
         if (options.contains(LocalToolOption.WebFetch)) {
             tools.add(webFetchTool)

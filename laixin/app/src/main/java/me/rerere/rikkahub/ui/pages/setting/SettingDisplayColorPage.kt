@@ -230,7 +230,7 @@ fun SettingDisplayColorPage(vm: SettingVM = koinViewModel()) {
                         },
                     )
                     item(
-                        headlineContent = { Text("思维链气泡颜色") },
+                        headlineContent = { Text("工具气泡颜色") },
                         trailingContent = {
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(

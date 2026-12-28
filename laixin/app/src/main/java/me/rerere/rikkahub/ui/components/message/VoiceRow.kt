@@ -11,8 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import me.rerere.ai.ui.UIMessagePart
-import me.rerere.rikkahub.ui.components.ui.toComposeColor
-import me.rerere.rikkahub.ui.context.LocalDisplaySettings
 import me.rerere.rikkahub.ui.context.LocalTTSState
 import me.rerere.rikkahub.voice.Waves
 
@@ -23,12 +21,10 @@ internal object VoiceOutput {
 }
 
 @Composable internal fun VoiceRow(user:Boolean,ms:Long,text:String,playing:Boolean,estimate:Boolean=false,play:()->Unit){
-    val d=LocalDisplaySettings.current
     val seconds=((ms+500)/1000).coerceAtLeast(1)
-    var expanded by remember(text){mutableStateOf(true)}
+    var expanded by remember(user, text) { mutableStateOf(false) }
     @Composable fun frame(action:()->Unit,body:@Composable ()->Unit){
-        if(user || d.showAssistantBubble) BubbleSurface(user = user, onClick = action, content = body)
-        else Box(Modifier.clickable(onClick=action).padding(8.dp)){body()}
+        BubbleSurface(user = user, onClick = action, content = body)
     }
     Column(horizontalAlignment=if(user) Alignment.End else Alignment.Start,verticalArrangement=Arrangement.spacedBy(4.dp)){
         frame(play){
@@ -39,8 +35,8 @@ internal object VoiceOutput {
             }
         }
         if(text.isNotBlank()){
-            if(expanded)frame({expanded=false}){SelectionText(text)}
-            else Text("转文字",Modifier.clickable {expanded=true}.padding(6.dp),style=MaterialTheme.typography.labelMedium)
+            TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "收起文字" else "转文字") }
+            if (expanded) frame({ expanded = false }) { SelectionText(text) }
         }
     }
 }
@@ -64,7 +60,7 @@ internal object VoiceOutput {
     fun failed(){release();android.widget.Toast.makeText(c,"语音暂时无法播放，请检查原文件",0).show()}
     DisposableEffect(url){onDispose {release()}}
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE){release()}
-    VoiceRow(isUser,ms,text,player!=null){
+    key(url) { VoiceRow(isUser,ms,text,player!=null){
         if(player!=null) release() else try {
             VoiceOutput.take(token);tts.stop();VoiceOutput.stop={release()}
             val mp=MediaPlayer();player=mp
@@ -75,4 +71,5 @@ internal object VoiceOutput {
             mp.prepareAsync()
         }catch(_:Exception){failed()}
     }
+}
 }

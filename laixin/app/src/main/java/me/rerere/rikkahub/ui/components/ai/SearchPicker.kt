@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import me.rerere.ai.provider.BuiltInTools
+import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.ai.provider.Model
 import me.rerere.ai.registry.ModelRegistry
 import me.rerere.hugeicons.HugeIcons
@@ -171,7 +172,8 @@ private fun SearchPicker(
     val navBackStack = LocalNavController.current
 
     // 模型内置搜索
-    if (model != null && (ModelRegistry.GEMINI_SERIES.match(model.modelId) || model.modelId.contains("gpt-"))) {
+    if (model != null && (ModelRegistry.GEMINI_SERIES.match(model.modelId) || model.modelId.contains("gpt-") ||
+        model.findProvider(settings.providers) is me.rerere.ai.provider.ProviderSetting.Claude || BuiltInTools.Search in model.tools)) {
         BuiltInSearchSetting(model = model)
     }
 

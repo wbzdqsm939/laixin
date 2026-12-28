@@ -13,6 +13,10 @@ import me.rerere.tts.model.TTSRequest
 import me.rerere.tts.provider.providers.GeminiTTSProvider
 import me.rerere.tts.provider.providers.GroqTTSProvider
 import me.rerere.tts.provider.providers.MiMoTTSProvider
+import me.rerere.tts.provider.providers.VolcengineTTSProvider
+import me.rerere.tts.provider.providers.FishAudioTTSProvider
+import me.rerere.tts.provider.providers.StepTTSProvider
+import me.rerere.tts.provider.providers.DeepSeekTTSProvider
 import me.rerere.tts.provider.providers.MiniMaxTTSProvider
 import me.rerere.tts.provider.providers.OpenAITTSProvider
 import me.rerere.tts.provider.providers.QwenTTSProvider
@@ -29,6 +33,10 @@ class TTSManager(private val context: Context) {
     private val groqProvider = GroqTTSProvider()
     private val xaiProvider = XAITTSProvider()
     private val miMoProvider = MiMoTTSProvider()
+    private val volcengineProvider = VolcengineTTSProvider()
+    private val fishAudioProvider = FishAudioTTSProvider()
+    private val stepProvider = StepTTSProvider()
+    private val deepSeekProvider = DeepSeekTTSProvider()
     private val elevenLabsProvider = ElevenLabsTTSProvider()
 
     fun generateSpeech(
@@ -44,6 +52,10 @@ class TTSManager(private val context: Context) {
             is TTSProviderSetting.Groq -> groqProvider.generateSpeech(context, providerSetting, request)
             is TTSProviderSetting.XAI -> xaiProvider.generateSpeech(context, providerSetting, request)
             is TTSProviderSetting.MiMo -> miMoProvider.generateSpeech(context, providerSetting, request)
+            is TTSProviderSetting.Volcengine -> volcengineProvider.generateSpeech(context, providerSetting, request)
+            is TTSProviderSetting.FishAudio -> fishAudioProvider.generateSpeech(context, providerSetting, request)
+            is TTSProviderSetting.Step -> stepProvider.generateSpeech(context, providerSetting, request)
+            is TTSProviderSetting.DeepSeek -> deepSeekProvider.generateSpeech(context, providerSetting, request)
             is TTSProviderSetting.ElevenLabs -> elevenLabsProvider.generateSpeech(context, providerSetting, request)
         }
     }

@@ -42,6 +42,9 @@ fun ASRProviderConfigure(
                     is ASRProviderSetting.SiliconFlow -> "SiliconFlow"
                     is ASRProviderSetting.Volcengine -> "Volcengine"
                     is ASRProviderSetting.MiMo -> "MiMo"
+                    is ASRProviderSetting.Step -> "阶跃星辰 · Step"
+                    is ASRProviderSetting.DashScope -> "通义千问 · DashScope"
+                    is ASRProviderSetting.DeepSeek -> "DeepSeek"
                 },
                 onValueChange = {},
                 readOnly = true,
@@ -66,6 +69,23 @@ fun ASRProviderConfigure(
             is ASRProviderSetting.SiliconFlow -> SiliconFlowASRConfiguration(setting, onValueChange)
             is ASRProviderSetting.Volcengine -> VolcengineASRConfiguration(setting, onValueChange)
             is ASRProviderSetting.MiMo -> MiMoASRConfiguration(setting, onValueChange)
+            is ASRProviderSetting.Step -> {
+                SpeechField("API Key", setting.apiKey) { onValueChange(setting.copy(apiKey = it)) }
+                SpeechField("服务地址", setting.baseUrl) { onValueChange(setting.copy(baseUrl = it)) }
+                SpeechField("模型 ID", setting.model) { onValueChange(setting.copy(model = it)) }
+                SpeechField("语言（可留空）", setting.language, listOf("auto", "zh", "en")) { onValueChange(setting.copy(language = it)) }
+            }
+            is ASRProviderSetting.DashScope -> {
+                SpeechField("API Key", setting.apiKey) { onValueChange(setting.copy(apiKey = it)) }
+                SpeechField("WebSocket 地址", setting.websocketUrl) { onValueChange(setting.copy(websocketUrl = it)) }
+                SpeechField("模型 ID", setting.model) { onValueChange(setting.copy(model = it)) }
+                SpeechField("语言（可留空）", setting.language) { onValueChange(setting.copy(language = it)) }
+            }
+            is ASRProviderSetting.DeepSeek -> {
+                Text("自动识别语种，按段上传 WAV；不需要模型 ID。")
+                SpeechField("API Key", setting.apiKey) { onValueChange(setting.copy(apiKey = it)) }
+                SpeechField("服务地址", setting.baseUrl) { onValueChange(setting.copy(baseUrl = it)) }
+            }
         }
     }
 }

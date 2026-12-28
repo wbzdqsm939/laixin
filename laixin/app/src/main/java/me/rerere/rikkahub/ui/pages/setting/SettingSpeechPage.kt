@@ -566,6 +566,30 @@ private fun AddASRProviderButton(onAdd: (ASRProviderSetting) -> Unit) {
                 }
             )
             DropdownMenuItem(
+                text = { Text("DeepSeek") },
+                onClick = {
+                    currentProvider = ASRProviderSetting.DeepSeek()
+                    showTypeMenu = false
+                    showBottomSheet = true
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("通义千问 · DashScope") },
+                onClick = {
+                    currentProvider = ASRProviderSetting.DashScope()
+                    showTypeMenu = false
+                    showBottomSheet = true
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("阶跃星辰 · Step") },
+                onClick = {
+                    currentProvider = ASRProviderSetting.Step()
+                    showTypeMenu = false
+                    showBottomSheet = true
+                }
+            )
+            DropdownMenuItem(
                 text = { Text("MiMo") },
                 onClick = {
                     currentProvider = ASRProviderSetting.MiMo()
@@ -696,6 +720,10 @@ private fun TTSProviderItem(
                             is TTSProviderSetting.Groq -> "Groq"
                             is TTSProviderSetting.XAI -> "xAI"
                             is TTSProviderSetting.MiMo -> "MiMo"
+                            is TTSProviderSetting.Volcengine -> "火山引擎"
+                            is TTSProviderSetting.FishAudio -> "Fish Audio"
+                            is TTSProviderSetting.Step -> "阶跃星辰 · Step"
+                            is TTSProviderSetting.DeepSeek -> "DeepSeek"
                             is TTSProviderSetting.ElevenLabs -> "ElevenLabs"
                         },
                         style = MaterialTheme.typography.bodySmall,
@@ -837,6 +865,9 @@ private fun ASRProviderItem(
                             is ASRProviderSetting.SiliconFlow -> "SiliconFlow"
                             is ASRProviderSetting.Volcengine -> "Volcengine"
                             is ASRProviderSetting.MiMo -> "MiMo"
+                            is ASRProviderSetting.Step -> "阶跃星辰 · Step"
+                            is ASRProviderSetting.DashScope -> "通义千问 · DashScope"
+                            is ASRProviderSetting.DeepSeek -> "DeepSeek"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

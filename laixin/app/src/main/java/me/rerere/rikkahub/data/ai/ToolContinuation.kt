@@ -7,8 +7,14 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.tools.ToolNaming
 import me.rerere.rikkahub.data.service.ObPolicy
 
-private fun UIMessagePart.Tool.isMemoryWrite(): Boolean =
-    (toolName.startsWith("mcp_") || toolName in ObPolicy.write) && ToolNaming.toDisplayName(toolName) in ObPolicy.write
+private fun UIMessagePart.Tool.isMemoryWrite(): Boolean {
+    if (toolName == "memory_tool") {
+        val obj = inputAsJson() as? kotlinx.serialization.json.JsonObject ?: return false
+        val action = (obj["action"] as? kotlinx.serialization.json.JsonPrimitive)?.content
+        return action in setOf("create", "edit", "delete", "pin", "unpin", "archive", "merge")
+    }
+    return (toolName.startsWith("mcp_") || toolName in ObPolicy.write) && ToolNaming.toDisplayName(toolName) in ObPolicy.write
+}
 
 private fun List<UIMessagePart>.visibleText() = filterIsInstance<UIMessagePart.Text>()
     .joinToString("") { it.text }.trim()

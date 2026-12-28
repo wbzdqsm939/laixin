@@ -26,6 +26,7 @@ internal enum class ChatImportIssue(val code: String, val advice: String) {
     fun report(source: OtherAppBackupType?, writing: Boolean, sdk: Int): String {
         val label = when (source) {
             OtherAppBackupType.RIKKAHUB -> "RikkaHub"
+            OtherAppBackupType.DEEPSEEK -> "DeepSeek"
             OtherAppBackupType.KELIVO -> "Kelivo"
             OtherAppBackupType.OPERIT1_ROOM -> "Operit 1"
             OtherAppBackupType.OPERIT2_SNAPSHOT -> "Operit 2"
@@ -33,7 +34,10 @@ internal enum class ChatImportIssue(val code: String, val advice: String) {
         }
         val phase = if (writing) "确认导入" else "预览"
         val status = if (writing) "请保留原备份，不要卸载原应用。" else "尚未写入来信的聊天或设置。"
-        return "$advice\n\n$status\n\n诊断编号：$code · $label · $phase · 安卓接口 $sdk\n反馈时只需提供诊断编号、应用版本和系统版本，不要发送备份。"
+        val hint = if (source == OtherAppBackupType.DEEPSEEK && this in setOf(MISSING, MANIFEST)) {
+            "请选择 DeepSeek 官方导出的第 3 版 ZIP，根目录须有 manifest.json 和 chat_sessions。"
+        } else advice
+        return "$hint\n\n$status\n\n诊断编号：$code · $label · $phase · 安卓接口 $sdk\n反馈时只需提供诊断编号、应用版本和系统版本，不要发送备份。"
     }
 }
 

@@ -36,10 +36,10 @@ private fun snippetOf(rawText: String, keyword: String): String {
         .trim()
 }
 
-fun searchChatHistoryTool(db: AppDatabase): Tool = Tool(
+fun searchChatHistoryTool(db: AppDatabase, assistantId: String?): Tool = Tool(
     name = "search_chat_history",
     description = """
-        Search the user's own chat history stored in this app (all conversations on this device).
+        Search the user's own chat history stored in this app (this assistant only).
         Keyword exact match like WeChat. Returns a few snippets with the conversation title and a
         jump target (conversation id + message index). No time fields. Pass an optional time range
         in the query only if the user asked for one.
@@ -70,16 +70,26 @@ fun searchChatHistoryTool(db: AppDatabase): Tool = Tool(
             val requested = args.jsonObject["limit"]?.jsonPrimitive?.intOrNull ?: DEFAULT_LIMIT
             val limit = requested.coerceIn(3, 5)
             try {
-                val titles = db.conversationDao().getAllIdAndTitle()
-                val order = titles.mapIndexed { index, row -> row.id to index }.toMap()
-                val total = db.messageNodeDao().countNodesByText(query)
-                val refs = db.messageNodeDao().searchNodeRefsByText(query, limit * 20)
-                    .sortedWith(
-                        compareBy(
-                            { order[it.conversationId] ?: Int.MAX_VALUE },
-                            { it.nodeIndex },
-                        )
-                    )
+                val owner = requireNotNull(assistantId)
+                // Scope BEFORE limiting matches: other assistants cannot crowd out this assistant's results.
+                val titleById = mutableMapOf<String, String>()
+                val refs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    db.openHelper.readableDatabase.query(
+                        """SELECT n.id, n.conversation_id, n.node_index, c.title
+                           FROM message_node n INNER JOIN conversationentity c ON c.id = n.conversation_id
+                           WHERE c.assistant_id = ? AND instr(lower(n.messages), lower(?)) > 0
+                           ORDER BY c.update_at DESC, n.node_index DESC LIMIT ?""",
+                        arrayOf<Any>(owner, query, limit * 20)
+                    ).use { cursor ->
+                        buildList {
+                            while (cursor.moveToNext()) {
+                                val chat = cursor.getString(1)
+                                titleById[chat] = cursor.getString(3).ifBlank { "未命名会话" }
+                                add(me.rerere.rikkahub.data.db.entity.MessageNodeRefRow(cursor.getString(0), chat, cursor.getInt(2)))
+                            }
+                        }
+                    }
+                }
 
                 // 逐条取消息正文，单条过大时跳过，不让整次搜索失败
                 val picked = mutableListOf<Triple<me.rerere.rikkahub.data.db.entity.MessageNodeRefRow, String, String>>()
@@ -95,12 +105,11 @@ fun searchChatHistoryTool(db: AppDatabase): Tool = Tool(
                     picked.add(Triple(ref, raw, snippetOf(raw, query)))
                 }
 
-                val titleById = titles.associate { it.id to (it.title ?: "未命名会话") }
                 listOf(UIMessagePart.Text(buildJsonObject {
                     put("success", true)
-                    put("hits", total)
+                    put("hits", refs.size)
                     put("shown", picked.size)
-                    put("meta", "共命中 $total 条，当前显示 ${picked.size} 条")
+                    put("meta", "当前助手 · 显示 ${picked.size} 条匹配记录")
                     put("results", buildJsonArray {
                         picked.forEach { (ref, _, snippet) ->
                             add(buildJsonObject {
@@ -115,7 +124,7 @@ fun searchChatHistoryTool(db: AppDatabase): Tool = Tool(
             } catch (e: Exception) {
                 listOf(UIMessagePart.Text(buildJsonObject {
                     put("success", false)
-                    put("error", e.message ?: "search failed")
+                    put("error", "未能搜索当前助手的聊天记录")
                 }.toString()))
             }
         }

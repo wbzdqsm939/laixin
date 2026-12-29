@@ -165,29 +165,34 @@ class WeixinBotService : Service(), org.koin.core.component.KoinComponent {
 
         // 同步会话到 ChatService 的 session 缓存, 防止流式更新覆盖历史
         chatService.addConversationReference(conversationId)
+        try {
+            chatService.prepareIncoming(conversationId, assistant.id)
 
-        // 触发 AI 生成 (fire-and-forget)
-        chatService.sendMessage(
-            conversationId = conversationId,
-            content = listOf(UIMessagePart.Text(text)),
-            answer = true,
-        )
+            // 触发 AI 生成 (fire-and-forget)
+            chatService.sendMessage(
+                conversationId = conversationId,
+                content = listOf(UIMessagePart.Text(text)),
+                answer = true,
+            )
 
-        // 等待这次会话的生成完成事件 (最多 120s), 然后取最后一条 assistant 消息的文本
-        val success = withTimeoutOrNull(REPLY_TIMEOUT_MS) {
-            chatService.generationDoneFlow.first { it == conversationId }
+            // 等待这次会话的生成完成事件 (最多 120s), 然后取最后一条 assistant 消息的文本
+            val success = withTimeoutOrNull(REPLY_TIMEOUT_MS) {
+                chatService.generationDoneFlow.first { it == conversationId }
+            }
+            if (success == null) {
+                return "（思考超时, 请稍后再试）"
+            }
+
+            val conversation = chatService.getConversationFlow(conversationId).value
+            val lastAssistant = conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT }
+            val replyText = lastAssistant?.parts
+                ?.filterIsInstance<UIMessagePart.Text>()
+                ?.joinToString("\n") { it.text }
+                ?.trim()
+            return replyText?.takeIf { it.isNotBlank() } ?: "（无回复）"
+        } finally {
+            chatService.removeConversationReference(conversationId)
         }
-        if (success == null) {
-            return "（思考超时, 请稍后再试）"
-        }
-
-        val conversation = chatService.getConversationFlow(conversationId).value
-        val lastAssistant = conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT }
-        val replyText = lastAssistant?.parts
-            ?.filterIsInstance<UIMessagePart.Text>()
-            ?.joinToString("\n") { it.text }
-            ?.trim()
-        return replyText?.takeIf { it.isNotBlank() } ?: "（无回复）"
     }
 
     private fun startForegroundCompat() {

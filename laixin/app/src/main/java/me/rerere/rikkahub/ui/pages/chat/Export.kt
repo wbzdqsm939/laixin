@@ -118,7 +118,7 @@ fun ChatExportSheet(
     visible: Boolean,
     onDismissRequest: () -> Unit,
     conversation: Conversation,
-    selectedMessages: List<UIMessage>
+    selectedNodes: Set<kotlin.uuid.Uuid>
 ) {
     val context = LocalContext.current
     val toaster = LocalToaster.current
@@ -126,7 +126,8 @@ fun ChatExportSheet(
     val density = LocalDensity.current
     val settings = LocalSettings.current
     var imageExportOptions by remember { mutableStateOf(ImageExportOptions()) }
-
+    val repo = koinInject<me.rerere.rikkahub.data.repository.ConversationRepository>()
+    var exporting by remember { mutableStateOf(false) }
     if (visible) {
         ModalBottomSheet(
             onDismissRequest = onDismissRequest,
@@ -139,18 +140,23 @@ fun ChatExportSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(text = stringResource(id = R.string.chat_page_export_format))
+                Text(if (exporting) "正在导出 ${selectedNodes.size} 条…" else stringResource(id = R.string.chat_page_export_format))
+                if (selectedNodes.size > 40) Text("长记录请使用 Markdown 完整导出。单张图片最多选择 40 条。")
 
                 val markdownSuccessMessage =
                     stringResource(id = R.string.chat_page_export_success, "Markdown")
                 OutlinedCard(
                     onClick = {
-                        exportToMarkdown(context, conversation, selectedMessages)
-                        toaster.show(
-                            markdownSuccessMessage,
-                            type = ToastType.Success
-                        )
-                        onDismissRequest()
+                        if (!exporting) scope.launch {
+                            exporting = true
+                            try {
+                                exportToMarkdown(context, conversation, selectedNodes, repo)
+                                toaster.show(markdownSuccessMessage, type = ToastType.Success)
+                                onDismissRequest()
+                            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (_: Exception) { toaster.show("导出未完成，未分享残缺文件，请重试", type = ToastType.Error) }
+                            finally { exporting = false }
+                        }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -206,31 +212,21 @@ fun ChatExportSheet(
                             horizontalArrangement = Arrangement.End
                         ) {
                             Button(
+                                enabled = !exporting && selectedNodes.size in 1..40,
                                 onClick = {
                                     scope.launch {
-                                        runCatching {
-                                            exportToImage(
-                                                context = context,
-                                                scope = scope,
-                                                density = density,
-                                                conversation = conversation,
-                                                messages = selectedMessages,
-                                                settings = settings,
-                                                options = imageExportOptions
-                                            )
-                                        }.onFailure {
-                                            it.printStackTrace()
-                                            toaster.show(
-                                                message = "Failed to export image: ${it.message}",
-                                                type = ToastType.Error
-                                            )
-                                        }
+                                        exporting = true
+                                        try {
+                                            val rows = mutableListOf<UIMessage>()
+                                            visitSelection(repo, conversation, selectedNodes) { rows.add(it) }
+                                            check(rows.sumOf { it.toText().length.toLong() } <= 24000) { "内容过长，请使用 Markdown" }
+                                            exportToImage(context, scope, density, conversation, rows, settings, imageExportOptions)
+                                            toaster.show(imageSuccessMessage, type = ToastType.Success)
+                                            onDismissRequest()
+                                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                                        catch (_: Exception) { toaster.show("图片导出未完成，请缩小范围或用 Markdown", type = ToastType.Error) }
+                                        finally { exporting = false }
                                     }
-                                    toaster.show(
-                                        imageSuccessMessage,
-                                        type = ToastType.Success
-                                    )
-                                    onDismissRequest()
                                 }
                             ) {
                                 Text(stringResource(R.string.mermaid_export))
@@ -243,19 +239,42 @@ fun ChatExportSheet(
     }
 }
 
-private fun exportToMarkdown(
-    context: Context,
-    conversation: Conversation,
-    messages: List<UIMessage>
+private suspend fun visitSelection(
+    repo: me.rerere.rikkahub.data.repository.ConversationRepository,
+    c: Conversation, keys: Set<kotlin.uuid.Uuid>, consume: (UIMessage) -> Unit
+) = withContext(Dispatchers.IO) {
+    require(keys.isNotEmpty())
+    var count = 0
+    repo.windows.scan(c.id) { _, node ->
+        if (node.id in keys) { consume(node.currentMessage); count++ }
+    }
+    check(count == keys.size) { "选中的消息已变化，请重新选择" }
+}
+
+private suspend fun exportToMarkdown(
+    context: Context, conversation: Conversation, keys: Set<kotlin.uuid.Uuid>,
+    repo: me.rerere.rikkahub.data.repository.ConversationRepository,
 ) {
-    val filename = "chat-export-${LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss"))}.md"
+    val file = java.io.File.createTempFile("chat-export-", ".md", context.appTempFolder)
+    try {
+        withContext(Dispatchers.IO) {
+            file.bufferedWriter().use { out ->
+                out.appendLine("# ${conversation.title}\n")
+                visitSelection(repo, conversation, keys) { message ->
+                    out.write(markdownRow(message))
+                }
+            }
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        shareFile(context, uri, "text/markdown")
+    } catch (e: Exception) {
+        file.delete()
+        throw e
+    }
+}
 
-    val sb = buildAnnotatedString {
-        append("# ${conversation.title}\n\n")
-        append("*Exported on ${LocalDateTime.now().toLocalString()}*\n\n")
-
-        messages.forEach { message ->
-            val role = if (message.role == MessageRole.USER) "**User**" else "**Assistant**"
+private fun markdownRow(message: UIMessage): String = buildString {
+            val role = "**${message.role.name} · ${message.createdAt}**"
             append("$role:\n\n")
             message.parts.forEach { part ->
                 when (part) {
@@ -274,7 +293,7 @@ private fun exportToMarkdown(
                             .filter { it.isNotBlank() }
                             .map { "> $it" }
                             .forEach {
-                                append(it)
+                                appendLine(it)
                             }
                         appendLine()
                         appendLine()
@@ -347,40 +366,17 @@ private fun exportToMarkdown(
                         appendLine()
                     }
 
-                    else -> {}
+                    is UIMessagePart.Document -> appendLine("[${part.fileName}](${part.url})")
+                    is UIMessagePart.Video -> appendLine("[视频](${part.url})")
+                    is UIMessagePart.Audio -> appendLine("[音频](${part.url})")
+                    is UIMessagePart.VoiceMessage -> appendLine("[语音](${part.url}) ${part.transcript}")
+                    else -> appendLine(JsonInstantPretty.encodeToString(UIMessagePart.serializer(), part))
                 }
             }
             appendLine()
             append("---")
             appendLine()
-        }
-    }
-
-    try {
-        val dir = context.appTempFolder
-        val file = dir.resolve(filename)
-        if (!file.exists()) {
-            file.createNewFile()
-        } else {
-            file.delete()
-            file.createNewFile()
-        }
-        FileOutputStream(file).use {
-            it.write(sb.toString().toByteArray())
-        }
-
-        // Share the file
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
-        shareFile(context, uri, "text/markdown")
-
-    } catch (e: Exception) {
-        e.printStackTrace()
-    }
-}
+ }
 
 private suspend fun exportToImage(
     context: Context,
@@ -443,7 +439,7 @@ private suspend fun exportToImage(
     } catch (e: Exception) {
         e.printStackTrace()
         withContext(Dispatchers.Main) {
-            Toast.makeText(context, "Failed to export image: ${e.message}", Toast.LENGTH_SHORT).show()
+            throw e
         }
     } finally {
         bitmap.recycle()

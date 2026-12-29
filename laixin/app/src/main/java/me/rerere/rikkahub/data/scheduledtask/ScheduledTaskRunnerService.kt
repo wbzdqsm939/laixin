@@ -100,7 +100,7 @@ class ScheduledTaskRunnerService : Service(), KoinComponent {
             store.markRun(taskId, System.currentTimeMillis(), "失败：会话 id 无效")
             return
         }
-        if (conversationRepository.getConversationById(conversationId) == null) {
+        if (conversationRepository.tail(conversationId) == null) {
             Log.d(TAG, "会话已被删除，任务停用: ${task.name}")
             store.markRun(taskId, System.currentTimeMillis(), "跳过：会话已删除")
             store.save(task.copy(enabled = false))

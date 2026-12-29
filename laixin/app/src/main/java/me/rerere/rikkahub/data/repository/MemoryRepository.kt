@@ -218,6 +218,24 @@ class MemoryRepository(private val db: AppDatabase, private val store: SettingsS
         current.prompt(ShelfRecall.rank(current.active, query, before, current.options.count, similarities))
     }
 
+    /** Explicit second consent is required for old chat text, not inferred from memory embedding settings. */
+    internal suspend fun rerankHistory(a: Assistant, prompt: String, texts: List<String>, settings: Settings,
+        manager: ProviderManager, consent: () -> Boolean): List<Double> {
+        if (!allowed(a) || !consent() || texts.isEmpty() || texts.size > 12) return emptyList()
+        val opts = book(a.memoryScope).options
+        if (!opts.recall || opts.embedding.isBlank()) return emptyList()
+        val model = settings.findModelById(Uuid.parse(opts.embedding)) ?: return emptyList()
+        val provider = model.findProvider(settings.providers) as? ProviderSetting.OpenAI ?: return emptyList()
+        if (!provider.enabled || model.type != ModelType.EMBEDDING || !allowed(a) || !consent()) return emptyList()
+        val live = store.settingsFlow.value
+        if (live.findModelById(model.id)?.findProvider(live.providers) != provider ||
+            book(a.memoryScope).options != opts || !consent()) return emptyList()
+        val batch = listOf(prompt.take(600)) + texts.map { it.take(480) }
+        val rows = manager.getProviderByType(provider).generateEmbedding(provider,
+            EmbeddingGenerationParams(model, batch, customHeaders = model.customHeaders)).embeddings
+        if (rows.size != batch.size || rows.any { it.size !in 1..8192 || it.size != rows.first().size } || !allowed(a) || !consent() || book(a.memoryScope).options != opts) return emptyList()
+        return rows.drop(1).map { ShelfRecall.cosine(rows.first(), it) }
+    }
     private val dreamLock = kotlinx.coroutines.sync.Mutex()
 
     /** Called only after a successful, persisted, interactive reply. Record IDs, never another transcript. */

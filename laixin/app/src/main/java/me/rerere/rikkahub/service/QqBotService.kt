@@ -370,27 +370,32 @@ class QqBotService : Service(), org.koin.core.component.KoinComponent {
         val conversationId = recent.firstOrNull()?.id ?: Uuid.random()
 
         chatService.addConversationReference(conversationId)
+        try {
+            chatService.prepareIncoming(conversationId, assistant.id)
 
-        chatService.sendMessage(
-            conversationId = conversationId,
-            content = listOf(UIMessagePart.Text(text)),
-            answer = true,
-        )
+            chatService.sendMessage(
+                conversationId = conversationId,
+                content = listOf(UIMessagePart.Text(text)),
+                answer = true,
+            )
 
-        val success = withTimeoutOrNull(REPLY_TIMEOUT_MS) {
-            chatService.generationDoneFlow.first { it == conversationId }
+            val success = withTimeoutOrNull(REPLY_TIMEOUT_MS) {
+                chatService.generationDoneFlow.first { it == conversationId }
+            }
+            if (success == null) {
+                return "（思考超时, 请稍后再试）"
+            }
+
+            val conversation = chatService.getConversationFlow(conversationId).value
+            val lastAssistant = conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT }
+            val replyText = lastAssistant?.parts
+                ?.filterIsInstance<UIMessagePart.Text>()
+                ?.joinToString("\n") { it.text }
+                ?.trim()
+            return replyText?.takeIf { it.isNotBlank() } ?: "（无回复）"
+        } finally {
+            chatService.removeConversationReference(conversationId)
         }
-        if (success == null) {
-            return "（思考超时, 请稍后再试）"
-        }
-
-        val conversation = chatService.getConversationFlow(conversationId).value
-        val lastAssistant = conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT }
-        val replyText = lastAssistant?.parts
-            ?.filterIsInstance<UIMessagePart.Text>()
-            ?.joinToString("\n") { it.text }
-            ?.trim()
-        return replyText?.takeIf { it.isNotBlank() } ?: "（无回复）"
     }
 
     // ==================== 前台服务通知 ====================

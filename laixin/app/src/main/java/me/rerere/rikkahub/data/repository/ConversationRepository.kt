@@ -53,15 +53,20 @@ class ConversationRepository(
         private const val INITIAL_LOAD_SIZE = 40
     }
 
-    suspend fun getRecentConversations(assistantId: Uuid, limit: Int = 10): List<Conversation> {
-        return conversationDAO.getRecentConversationsOfAssistant(
-            assistantId = assistantId.toString(),
-            limit = limit
-        ).map { entity ->
-            val nodes = loadMessageNodes(entity.id)
-            conversationEntityToConversation(entity, nodes)
-        }
-    }
+    internal val windows = ChatWindows(database, messageFtsManager, ::conversationToConversationEntity, ::conversationEntityToConversation)
+
+    internal val reader = ReaderIndex(database)
+    internal val originals = Originals(database, windows)
+
+    suspend fun tail(uuid: Uuid): Conversation? = windows.page(uuid)
+
+    suspend fun getRecentConversations(assistantId: Uuid, limit: Int = 10): List<Conversation> =
+        conversationDAO.getRecentConversationsOfAssistant(assistantId.toString(), limit)
+            .mapNotNull { tail(Uuid.parse(it.id))?.takeIf { c -> c.assistantId == assistantId } }
+
+    internal suspend fun recentHeaders(assistantId: Uuid, limit: Int): List<Conversation> =
+        conversationDAO.getRecentConversationsOfAssistant(assistantId.toString(), limit)
+            .map { conversationEntityToConversation(it, emptyList()) }
 
     fun getConversationsOfAssistant(assistantId: Uuid): Flow<List<Conversation>> {
         return conversationDAO
@@ -243,20 +248,7 @@ class ConversationRepository(
         return conversationDAO.existsById(uuid.toString())
     }
 
-    suspend fun insertConversation(conversation: Conversation) {
-        try {
-            database.withTransaction {
-                conversationDAO.insert(
-                    conversationToConversationEntity(conversation)
-                )
-                saveMessageNodes(conversation.id.toString(), conversation.messageNodes)
-            }
-            messageFtsManager.indexConversation(conversation)
-        } catch (e: Exception) {
-            Log.e(TAG, "insertConversation failed, conversationId=${conversation.id}", e)
-            throw e
-        }
-    }
+    suspend fun insertConversation(conversation: Conversation) = windows.create(conversation)
 
     internal suspend fun existingChatIds(): Set<String> = conversationDAO.getAllIds().toHashSet()
 
@@ -281,132 +273,31 @@ class ConversationRepository(
                     statement.bindLong(5, node.selectIndex.toLong())
                     statement.executeInsert()
                     statement.clearBindings()
-                    messageFtsManager.indexImportedNode(header, node)
+                    messageFtsManager.indexImportedNode(header, node, track = true)
                 },
             )
         }
     }
-
-    /**
-     * 更新对话。
-     *
-     * 之前的实现是"删掉这个对话下全部消息节点，再把全部节点重新插入"，不管这一轮实际改了几条消息。
-     * 对话历史越长，这个开销越大，而且每次保存都要付出跟历史总长度成正比的代价。
-     *
-     * 现在改成按 MessageNode.id 做精确 diff：
-     * - 新出现的 id -> 插入
-     * - 消失的 id（比如重新生成时截断历史）-> 删除
-     * - 两边都有但内容不同（用 MessageNodeEntity 的 data class 结构相等判断）-> 更新
-     * - 完全没变的 -> 跳过，不碰数据库
-     *
-     * FTS 索引也同步降级为只处理这批发生变化的 node，而不是整个对话重建。
-     */
+    // Header/list objects and detached full snapshots are deliberately read-only.
     suspend fun updateConversation(conversation: Conversation) {
-        try {
-            database.withTransaction {
-                conversationDAO.update(
-                    conversationToConversationEntity(conversation)
-                )
-
-                // 只查 id，不碰 messages 列，避免因个别行 blob 过大导致这里直接抛异常
-                val existingIds = messageNodeDAO.getNodeIdsOfConversation(conversation.id.toString()).toSet()
-
-                val newEntities = conversation.messageNodes.mapIndexed { index, node ->
-                    MessageNodeEntity(
-                        id = node.id.toString(),
-                        conversationId = conversation.id.toString(),
-                        nodeIndex = index,
-                        messages = JsonInstant.encodeToString(node.messages),
-                        selectIndex = node.selectIndex
-                    )
-                }
-                val newById = newEntities.associateBy { it.id }
-
-                // 只对本轮涉及、且之前已存在的 id 去查内容做比较，缩小命中超大行的范围
-                val idsNeedCompare = newEntities.map { it.id }.filter { it in existingIds }
-                val existingById = if (idsNeedCompare.isEmpty()) {
-                    emptyMap()
-                } else {
-                    try {
-                        messageNodeDAO.getNodesByIds(idsNeedCompare).associateBy { it.id }
-                    } catch (e: SQLiteBlobTooBigException) {
-                        Log.w(
-                            TAG,
-                            "updateConversation: blob too big while comparing existing nodes, " +
-                                "conversationId=${conversation.id}, will treat all as changed and overwrite",
-                            e
-                        )
-                        // 读不出旧内容就没法比较，保守地当作全部有变化，直接覆盖写入（REPLACE，安全）
-                        emptyMap()
-                    }
-                }
-
-                // 只处理真正发生变化的 node：内容/顺序(nodeIndex)/selectIndex 有任何不同才写库；
-                // 读不到旧内容的（existingById 里没有对应 id）也会被判定为"变化"，直接覆盖写入
-                val toUpsert = newEntities.filter { newEntity ->
-                    existingById[newEntity.id] != newEntity
-                }
-                val toDeleteIds = existingIds - newById.keys
-
-                if (toDeleteIds.isNotEmpty()) {
-                    messageNodeDAO.deleteByIds(toDeleteIds.toList())
-                }
-                if (toUpsert.isNotEmpty()) {
-                    messageNodeDAO.insertAll(toUpsert)
-                }
-
-                val changedNodeIds = toUpsert.map { it.id }.toSet() + toDeleteIds
-                if (changedNodeIds.isNotEmpty()) {
-                    messageFtsManager.reindexNodes(
-                        conversationId = conversation.id.toString(),
-                        conversationTitle = conversation.title,
-                        updateAt = conversation.updateAt,
-                        changedNodeIds = changedNodeIds,
-                        currentNodes = conversation.messageNodes,
-                    )
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "updateConversation failed, conversationId=${conversation.id}", e)
-            throw e
-        }
+        windows.commit(conversation)
     }
 
     suspend fun deleteConversation(conversation: Conversation) {
-        try {
-            // 获取完整的 Conversation（包含 messageNodes）以正确清理文件
-            val fullConversation = if (conversation.messageNodes.isEmpty()) {
-                getConversationById(conversation.id) ?: conversation
-            } else {
-                conversation
-            }
-            messageFtsManager.deleteConversation(conversation.id.toString())
-            database.withTransaction {
-                // message_node 会通过 CASCADE 自动删除
-                conversationDAO.delete(
-                    conversationToConversationEntity(conversation)
-                )
-            }
-            filesManager.clearLongChat(conversation.id.toString())
-            filesManager.deleteChatFiles(fullConversation.files)
-        } catch (e: Exception) {
-            Log.e(TAG, "deleteConversation failed, conversationId=${conversation.id}", e)
-            throw e
-        }
+        val files = windows.delete(conversation.id, conversation.window?.version)
+        filesManager.clearLongChat(conversation.id.toString())
+        filesManager.deleteChatFiles(files)
     }
 
     suspend fun searchMessages(keyword: String) = messageFtsManager.search(keyword)
 
     suspend fun rebuildAllIndexes(onProgress: (current: Int, total: Int) -> Unit = { _, _ -> }) {
         try {
-            messageFtsManager.deleteAll()
             val allIds = conversationDAO.getAllIds()
             val total = allIds.size
             allIds.forEachIndexed { index, id ->
                 val entity = conversationDAO.getConversationById(id) ?: return@forEachIndexed
-                val nodes = loadMessageNodes(entity.id)
-                val conversation = conversationEntityToConversation(entity, nodes)
-                messageFtsManager.indexConversation(conversation)
+                windows.rebuild(conversationEntityToConversation(entity, emptyList()))
                 onProgress(index + 1, total)
             }
         } catch (e: Exception) {
@@ -468,7 +359,7 @@ class ConversationRepository(
     suspend fun togglePinStatus(conversationId: Uuid) {
         conversationDAO.updatePinStatus(
             id = conversationId.toString(),
-            isPinned = !(getConversationById(conversationId)?.isPinned ?: false)
+            isPinned = !(conversationDAO.getConversationById(conversationId.toString())?.isPinned ?: false)
         )
     }
 
@@ -558,18 +449,6 @@ class ConversationRepository(
         }
     }
 
-    private suspend fun saveMessageNodes(conversationId: String, nodes: List<MessageNode>) {
-        val entities = nodes.mapIndexed { index, node ->
-            MessageNodeEntity(
-                id = node.id.toString(),
-                conversationId = conversationId,
-                nodeIndex = index,
-                messages = JsonInstant.encodeToString(node.messages),
-                selectIndex = node.selectIndex
-            )
-        }
-        messageNodeDAO.insertAll(entities)
-    }
 
     /**
      * 获取指定日期范围内的所有聊天记录（用于日记总结）
@@ -580,16 +459,9 @@ class ConversationRepository(
         val result = mutableListOf<DatedMessage>()
 
         for (conversationId in allConversationIds) {
-            val nodes = try {
-                loadMessageNodes(conversationId)
-            } catch (e: Exception) {
-                Log.e(TAG, "getMessagesByDateRange: failed to load nodes, conversationId=$conversationId", e)
-                continue
-            }
-
-            for (node in nodes) {
+            windows.scan(Uuid.parse(conversationId)) { _, node ->
                 // 只取选中的消息（selectIndex 对应的）
-                val selectedMessage = node.messages.getOrNull(node.selectIndex) ?: continue
+                val selectedMessage = node.currentMessage
                 val dateStr = selectedMessage.createdAt.toString().take(10) // yyyy-MM-dd
 
                 if (dateStr >= startDate && dateStr <= endDate) {

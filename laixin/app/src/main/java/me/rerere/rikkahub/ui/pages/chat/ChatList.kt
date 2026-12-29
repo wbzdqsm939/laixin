@@ -123,6 +123,7 @@ private const val ScrollBottomKey = "ScrollBottomKey"
 
 @Composable
 fun ChatList(
+    vm: ChatVM,
     innerPadding: PaddingValues,
     conversation: Conversation,
     state: LazyListState,
@@ -142,7 +143,7 @@ fun ChatList(
     onClickSuggestion: (String) -> Unit = {},
     onTranslate: ((UIMessage, java.util.Locale) -> Unit)? = null,
     onClearTranslation: (UIMessage) -> Unit = {},
-    onJumpToMessage: (Int) -> Unit = {},
+    onJumpToMessage: (Uuid) -> Unit = {},
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
@@ -166,6 +167,7 @@ fun ChatList(
             )
         } else {
             ChatListNormal(
+                vm = vm,
                 innerPadding = innerPadding,
                 conversation = conversation,
                 state = state,
@@ -196,6 +198,7 @@ fun ChatList(
 
 @Composable
 private fun ChatListNormal(
+    vm: ChatVM,
     innerPadding: PaddingValues,
     conversation: Conversation,
     state: LazyListState,
@@ -247,6 +250,7 @@ private fun ChatListNormal(
 
     fun List<LazyListItemInfo>.isAtBottom(): Boolean {
         val lastItem = lastOrNull() ?: return false
+        if (lastItem.index < state.layoutInfo.totalItemsCount - 2) return false
         val inputBarHeight = with(density) { innerPadding.calculateBottomPadding().toPx() }
         val lastPos = lastItem.offset + lastItem.size
         val inputPos = (state.layoutInfo.viewportEndOffset - inputBarHeight.roundToInt())
@@ -255,22 +259,30 @@ private fun ChatListNormal(
     }
 
     // 聊天选择
-    val selectedItems = remember { mutableStateListOf<Uuid>() }
+    val repo = org.koin.compose.koinInject<me.rerere.rikkahub.data.repository.ConversationRepository>()
+    val toaster = me.rerere.rikkahub.ui.context.LocalToaster.current
+    var selectedItems by remember(conversation.id) { mutableStateOf<Set<Uuid>>(emptySet()) }
     var selecting by remember { mutableStateOf(false) }
+    var selectingRange by remember { mutableStateOf(false) }
+    fun selectRange(through: Uuid?) {
+        if (selectingRange) return
+        selectingRange = true
+        scope.launch {
+            try {
+                val ids = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    repo.windows.ids(conversation.id, through).toHashSet()
+                }
+                if (selecting) selectedItems = ids
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { toaster.show("读取导出范围失败，请重试", type = com.dokar.sonner.ToastType.Error) }
+            finally { selectingRange = false }
+        }
+    }
     var showExportSheet by remember { mutableStateOf(false) }
 
     // 自动跟随键盘滚动
     ImeLazyListAutoScroller(lazyListState = state)
 
-    // 对话大小警告对话框
-    val sizeInfo = rememberConversationSizeInfo(conversation)
-    var showSizeWarningDialog by rememberSaveable(conversation.id) { mutableStateOf(true) }
-    if (sizeInfo.showWarning && showSizeWarningDialog) {
-        ConversationSizeWarningDialog(
-            sizeInfo = sizeInfo,
-            onDismiss = { showSizeWarningDialog = false }
-        )
-    }
 
     Box(
         modifier = Modifier
@@ -281,7 +293,7 @@ private fun ChatListNormal(
             LaunchedEffect(state) {
                 snapshotFlow { state.layoutInfo.visibleItemsInfo }.collect { visibleItemsInfo ->
                     // println("is bottom = ${visibleItemsInfo.isAtBottom()}, scroll = ${state.isScrollInProgress}, can_scroll = ${state.canScrollForward}, loading = $loading")
-                    if (!state.isScrollInProgress && loadingState) {
+                    if (!state.isScrollInProgress && loadingState && !vm.reader.browsing) {
                         if (visibleItemsInfo.isAtBottom()) {
                             state.requestScrollToItem(conversationUpdated.messageNodes.lastIndex + 10)
                             // Log.i(TAG, "ChatList: scroll to ${conversationUpdated.messageNodes.lastIndex}")
@@ -305,26 +317,20 @@ private fun ChatListNormal(
 
         // Filter out [SKIP] messages and proactive message context markers
         // 自动压缩：只影响模型看到的上下文，聊天界面照旧显示完整历史。
-        val displayNodes = remember(conversation.messageNodes) {
-            conversation.messageNodes.filter { node ->
-                val msg = node.currentMessage
-                val text = msg.toText().trim()
-                !(msg.role == MessageRole.ASSISTANT && text == "[SKIP]") &&
-                !(msg.role == MessageRole.USER && text.contains("[主动消息上下文]"))
-            }
-        }
-
-        LaunchedEffect(conversation.id,state) {
-            me.rerere.rikkahub.service.LongChat.jump.collect { (id,target) ->
-                if(id==conversation.id.toString()) {
-                    val index=conversationUpdated.messageNodes.asSequence().filter { node ->
-                        val msg=node.currentMessage
-                        !(msg.role==MessageRole.ASSISTANT && msg.toText().trim()=="[SKIP]") &&
-                            !(msg.role==MessageRole.USER && msg.toText().contains("[主动消息上下文]"))
-                    }.indexOfFirst { it.currentMessage.id.toString()==target }
-                    if(index>=0) state.scrollToItem(index)
+        val displayNodes = remember(conversation.messageNodes) { conversation.messageNodes.filter { it.isReadable() } }
+        val displayCount by rememberUpdatedState(displayNodes.size)
+        LaunchedEffect(state, conversation.id) {
+            snapshotFlow {
+                val page = conversationUpdated
+                val rows = state.layoutInfo.visibleItemsInfo
+                val dir = when {
+                    !vm.reader.active || rows.isEmpty() || !state.isScrollInProgress -> 0
+                    state.lastScrolledBackward && state.firstVisibleItemIndex <= 10 && page.offset > 0 -> -1
+                    state.lastScrolledForward && rows.last().index >= displayCount - 12 && !page.atEnd -> 1
+                    else -> 0
                 }
-            }
+                page.offset to dir
+            }.collect { (_, dir) -> if (dir != 0) vm.reader.move(state, dir) }
         }
         val tokens = LocalStyleTokens.current
         val device = androidx.compose.ui.platform.LocalConfiguration.current
@@ -343,7 +349,7 @@ private fun ChatListNormal(
                 .hazeSource(state = hazeState)
                 .padding(top = innerPadding.calculateTopPadding()),
         ) {
-            if (displayNodes.isEmpty() && !loading && errors.isEmpty() && !tokens.framework.hasIllustratedHome) {
+            if (displayNodes.isEmpty() && conversation.totalNodes == 0 && !loading && errors.isEmpty() && !tokens.framework.hasIllustratedHome) {
                 item(key = "empty_state") {
                     Column(
                         modifier = Modifier
@@ -373,6 +379,13 @@ private fun ChatListNormal(
                 key = { index, item -> item.id },
             ) { index, node ->
                 Column {
+                    if (index == 0 && conversation.offset > 0) {
+                        androidx.compose.material3.TextButton(
+                            enabled = !vm.reader.busy,
+                            onClick = { scope.launch { vm.reader.move(state, -1) } },
+                            modifier = Modifier.align(Alignment.CenterHorizontally),
+                        ) { Text(if (vm.reader.busy) "正在读取…" else "读取更早的消息") }
+                    }
                     if (coastal && (index == 0 || displayNodes[index - 1].currentMessage.createdAt.date != node.currentMessage.createdAt.date)) {
                         TideDateLine(node.currentMessage)
                     }
@@ -380,12 +393,12 @@ private fun ChatListNormal(
                         key = node.id,
                         onSelectChange = {
                             if (!selectedItems.contains(node.id)) {
-                                selectedItems.add(node.id)
+                                selectedItems = selectedItems + node.id
                             } else {
-                                selectedItems.remove(node.id)
+                                selectedItems = selectedItems - node.id
                             }
                         },
-                        selectedKeys = selectedItems,
+                        selectedKeys = if (selecting && node.id in selectedItems) listOf(node.id) else emptyList(),
                         enabled = selecting,
                     ) {
                         val source = displayNodes.getOrNull(index - 1)?.currentMessage
@@ -416,9 +429,8 @@ private fun ChatListNormal(
                                 },
                                 onShare = {
                                     selecting = true  // 使用 CoroutineScope 延迟状态更新
-                                    selectedItems.clear()
-                                    selectedItems.addAll(conversation.messageNodes.map { it.id }
-                                        .subList(0, conversation.messageNodes.indexOf(node) + 1))
+                                    selectedItems = emptySet()
+                                selectRange(node.id)
                                 },
                                 onUpdate = {
                                     onUpdateMessage(it)
@@ -431,15 +443,21 @@ private fun ChatListNormal(
                                 onClearTranslation = onClearTranslation,
                                 onToolApproval = onToolApproval,
                                 onToolAnswer = onToolAnswer,
-                                lastMessage = index == displayNodes.lastIndex,
+                                lastMessage = conversation.atEnd && index == displayNodes.lastIndex,
                             )
                         }
                     }
                 }
             }
 
+            if (!conversation.atEnd) item(key = "nextPage") {
+                androidx.compose.material3.TextButton(onClick = { scope.launch { vm.reader.move(state, 1) } }) { Text("继续向后读") }
+            }
+            if (displayNodes.isEmpty() && conversation.offset > 0) item(key = "hiddenPage") {
+                androidx.compose.material3.TextButton(onClick = { scope.launch { vm.reader.move(state, -1) } }) { Text("读取更早的消息") }
+            }
             val assistant = settings.getAssistantById(conversation.assistantId)
-            if (!loading && assistant?.allowConversationSystemPrompt == true && onConversationSystemPromptChange != null) {
+            if (conversation.atEnd && !loading && assistant?.allowConversationSystemPrompt == true && onConversationSystemPromptChange != null) {
                 item(key = "ConversationSystemPrompt") {
                     ConversationSystemPromptButton(
                         customSystemPrompt = conversation.customSystemPrompt,
@@ -471,7 +489,7 @@ private fun ChatListNormal(
                 }
             }
 
-            val tail = conversation.currentMessages.lastOrNull()
+            val tail = conversation.currentMessages.lastOrNull()?.takeIf { conversation.atEnd }
             if (!loading && tail != null && tail.role == MessageRole.ASSISTANT) {
                 val tools = tail.getTools()
                 val paused = tail.parts.any { it.metadata?.containsKey(PAUSE_KEY) == true }
@@ -535,7 +553,7 @@ private fun ChatListNormal(
                         IconButton(
                             onClick = {
                                 selecting = false
-                                selectedItems.clear()
+                                selectedItems = emptySet()
                             }
                         ) {
                             Icon(HugeIcons.Cancel01, null)
@@ -549,9 +567,9 @@ private fun ChatListNormal(
                         IconButton(
                             onClick = {
                                 if (selectedItems.isNotEmpty()) {
-                                    selectedItems.clear()
+                                    selectedItems = emptySet()
                                 } else {
-                                    selectedItems.addAll(conversation.messageNodes.map { it.id })
+                                    selectRange(null)
                                 }
                             }
                         ) {
@@ -565,9 +583,8 @@ private fun ChatListNormal(
                     ) {
                         FilledIconButton(
                             onClick = {
-                                selecting = false
-                                val messages = conversation.messageNodes.filter { it.id in selectedItems }
-                                if (messages.isNotEmpty()) {
+                                if (!selectingRange && selectedItems.isNotEmpty()) {
+                                    selecting = false
                                     showExportSheet = true
                                 }
                             }
@@ -583,11 +600,10 @@ private fun ChatListNormal(
                 visible = showExportSheet,
                 onDismissRequest = {
                     showExportSheet = false
-                    selectedItems.clear()
+                    selectedItems = emptySet()
                 },
                 conversation = conversation,
-                selectedMessages = conversation.messageNodes.filter { it.id in selectedItems }
-                    .map { it.currentMessage }
+                selectedNodes = if (showExportSheet) selectedItems else emptySet(),
             )
 
             val captureProgress = LocalScrollCaptureInProgress.current
@@ -597,22 +613,29 @@ private fun ChatListNormal(
                 show = isRecentScroll && !state.isScrollInProgress && settings.displaySetting.showMessageJumper && !captureProgress,
                 onLeft = settings.displaySetting.messageJumperOnLeft,
                 scope = scope,
-                state = state
+                state = state,
+                first = { scope.launch { vm.reader.jump(state, "#0") } },
+                latest = { vm.reader.latest(state) },
             )
 
-            if (coastal && settings.displaySetting.showMessageJumper && !captureProgress && !selecting) {
+            if (conversation.atEnd && coastal && settings.displaySetting.showMessageJumper && !captureProgress && !selecting) {
                 val below by remember(state) { androidx.compose.runtime.derivedStateOf { state.canScrollForward } }
                 if (below && !isRecentScroll && !state.isScrollInProgress && !loading) {
                     Surface(Modifier.align(Alignment.BottomEnd).padding(end = 17.dp, bottom = 9.dp),
                         shape = CircleShape, shadowElevation = 3.dp) {
                         TideButton(Glyph.Down, "回到底部", color = MaterialTheme.colorScheme.primary) {
-                            scope.launch { state.scrollToItem((state.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)) }
+                            vm.reader.latest(state)
                         }
                     }
                 }
             }
             // Suggestion
-            if (conversation.chatSuggestions.isNotEmpty() && !captureProgress) {
+            if ((!conversation.atEnd || vm.reader.browsing && !state.canScrollBackward && conversation.offset > 0) &&
+                !captureProgress && !selecting) {
+                androidx.compose.material3.FilledTonalButton(onClick = { vm.reader.latest(state) },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp)) { Text("回到最新") }
+            }
+            if (conversation.atEnd && conversation.chatSuggestions.isNotEmpty() && !captureProgress) {
                 ChatSuggestionsRow(
                     conversation = conversation,
                     onClickSuggestion = onClickSuggestion,
@@ -695,18 +718,23 @@ private fun ChatListPreview(
     settings: Settings,
     hazeState: HazeState,
     animatedVisibilityScope: AnimatedVisibilityScope,
-    onJumpToMessage: (Int) -> Unit
+    onJumpToMessage: (Uuid) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
 
-    // 过滤消息，同时保留原始 index 避免后续 O(n) indexOf 查找
-    val filteredMessages = remember(conversation.messageNodes, searchQuery) {
-        if (searchQuery.isBlank()) {
-            conversation.messageNodes.mapIndexed { index, node -> index to node }
-        } else {
-            conversation.messageNodes.mapIndexed { index, node -> index to node }
-                .filter { (_, node) -> node.currentMessage.toText().contains(searchQuery, ignoreCase = true) }
-        }
+    val repo = org.koin.compose.koinInject<me.rerere.rikkahub.data.repository.ConversationRepository>()
+    var starts by remember(conversation.id, searchQuery) { mutableStateOf(listOf(0)) }
+    var matches by remember { mutableStateOf(listOf<me.rerere.rikkahub.data.repository.PreviewHit>()) }
+    var status by remember { mutableStateOf("") }
+    LaunchedEffect(conversation.id, conversation.window?.version, searchQuery, starts) {
+        matches = emptyList()
+        status = "正在查找…"
+        if (searchQuery.isNotEmpty()) delay(300)
+        try {
+            matches = repo.reader.list(conversation, from = starts.last(), query = searchQuery)
+            status = if (matches.isEmpty()) "没找到匹配的原文" else ""
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { status = "历史暂时无法读取，请重试" }
     }
 
     Column(
@@ -746,7 +774,11 @@ private fun ChatListPreview(
             maxLines = 1,
         )
 
-        // 消息预览
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            if (starts.size > 1) androidx.compose.material3.TextButton({ starts = starts.dropLast(1) }) { Text("上一页") }
+            if (status.isNotEmpty()) Text(status)
+            if (matches.size > 80) androidx.compose.material3.TextButton({ starts = starts + matches[80].at }) { Text("下一页") }
+        }
         LazyColumn(
             contentPadding = PaddingValues(16.dp) + PaddingValues(bottom = 32.dp + innerPadding.calculateBottomPadding()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -755,11 +787,10 @@ private fun ChatListPreview(
                 .weight(1f),
         ) {
             itemsIndexed(
-                items = filteredMessages,
-                key = { index, item -> item.second.id },
-            ) { _, (originalIndex, node) ->
-                val message = node.currentMessage
-                val isUser = message.role == me.rerere.ai.core.MessageRole.USER
+                items = matches.take(80),
+                key = { _, item -> item.id },
+            ) { _, message ->
+                val isUser = message.user
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -775,7 +806,7 @@ private fun ChatListPreview(
                         Row(
                             modifier = Modifier
                                 .clickable {
-                                    onJumpToMessage(originalIndex)
+                            onJumpToMessage(message.id)
                                 }
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -783,7 +814,7 @@ private fun ChatListPreview(
                         ) {
                             val highlightColor = MaterialTheme.colorScheme.tertiaryContainer
                             val highlightedText = remember(searchQuery, message) {
-                                val fullText = message.toText().trim().ifBlank { "[...]" }
+                            val fullText = message.text.trim().ifBlank { "[...]" }
                                 val messageText = extractMatchingSnippet(
                                     text = fullText,
                                     query = searchQuery
@@ -845,7 +876,9 @@ private fun BoxScope.MessageJumper(
     show: Boolean,
     onLeft: Boolean,
     scope: CoroutineScope,
-    state: LazyListState
+    state: LazyListState,
+    first: () -> Unit,
+    latest: () -> Unit,
 ) {
     AnimatedVisibility(
         visible = show,
@@ -863,9 +896,7 @@ private fun BoxScope.MessageJumper(
         ) {
             Surface(
                 onClick = {
-                    scope.launch {
-                        state.scrollToItem(0)
-                    }
+                    first()
                 },
                 shape = CircleShape,
                 tonalElevation = 4.dp,
@@ -924,7 +955,7 @@ private fun BoxScope.MessageJumper(
             Surface(
                 onClick = {
                     scope.launch {
-                        state.scrollToItem(state.layoutInfo.totalItemsCount - 1)
+                        latest()
                     }
                 },
                 shape = CircleShape,

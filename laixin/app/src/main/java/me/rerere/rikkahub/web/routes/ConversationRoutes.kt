@@ -175,7 +175,7 @@ fun Route.conversationRoutes(
         // DELETE /api/conversations/{id} - Delete conversation
         delete("/{id}") {
             val uuid = call.parameters["id"].toUuid("conversation id")
-            val conversation = conversationRepo.getConversationById(uuid)
+            val conversation = conversationRepo.tail(uuid)
                 ?: throw NotFoundException("Conversation not found")
 
             conversationRepo.deleteConversation(conversation)
@@ -185,17 +185,17 @@ fun Route.conversationRoutes(
         // POST /api/conversations/{id}/pin - Toggle pinned status
         post("/{id}/pin") {
             val uuid = call.parameters["id"].toUuid("conversation id")
-            val conversation = conversationRepo.getConversationById(uuid)
+            val conversation = conversationRepo.tail(uuid)
                 ?: throw NotFoundException("Conversation not found")
 
-            chatService.saveConversation(uuid, conversation.copy(isPinned = !conversation.isPinned))
+            chatService.changeHeader(uuid) { it.copy(isPinned = !it.isPinned) }
             call.respond(HttpStatusCode.OK, mapOf("status" to "updated"))
         }
 
         // POST /api/conversations/{id}/regenerate-title - Regenerate conversation title
         post("/{id}/regenerate-title") {
             val uuid = call.parameters["id"].toUuid("conversation id")
-            val conversation = conversationRepo.getConversationById(uuid)
+            val conversation = conversationRepo.tail(uuid)
                 ?: throw NotFoundException("Conversation not found")
 
             chatService.generateTitle(uuid, conversation, force = true)
@@ -212,10 +212,10 @@ fun Route.conversationRoutes(
                 throw BadRequestException("Title must not be blank")
             }
 
-            val conversation = conversationRepo.getConversationById(uuid)
+            val conversation = conversationRepo.tail(uuid)
                 ?: throw NotFoundException("Conversation not found")
 
-            chatService.saveConversation(uuid, conversation.copy(title = title))
+            chatService.changeHeader(uuid) { it.copy(title = title) }
             call.respond(HttpStatusCode.OK, mapOf("status" to "updated"))
         }
 
@@ -230,10 +230,10 @@ fun Route.conversationRoutes(
                 throw BadRequestException("Assistant not found")
             }
 
-            val conversation = conversationRepo.getConversationById(uuid)
+            val conversation = conversationRepo.tail(uuid)
                 ?: throw NotFoundException("Conversation not found")
 
-            chatService.saveConversation(uuid, conversation.copy(assistantId = targetAssistantId))
+            chatService.changeHeader(uuid) { it.copy(assistantId = targetAssistantId, folderId = null) }
             call.respond(HttpStatusCode.OK, mapOf("status" to "updated"))
         }
 
@@ -301,7 +301,9 @@ fun Route.conversationRoutes(
             val request = call.receive<RegenerateRequest>()
             val messageId = request.messageId.toUuid("message id")
 
-            val conversation = chatService.getConversationFlow(uuid).first()
+            chatService.initializeConversation(uuid)
+            val conversation = conversationRepo.windows.page(uuid, target = messageId.toString(), byMessage = true)
+                ?: throw NotFoundException("Message not found")
             val node = conversation.getMessageNodeByMessageId(messageId)
             val message = node?.messages?.find { it.id == messageId }
                 ?: throw NotFoundException("Message not found")
@@ -342,7 +344,7 @@ fun Route.conversationRoutes(
                 var previousDto: ConversationDto? = null
 
                 val knownErrorIds = chatService.errors.value.map { it.id }.toMutableSet()
-
+                var prefix: me.rerere.rikkahub.data.model.Conversation? = null
                 val conversationEvents = combine(
                     chatService.getConversationFlow(uuid),
                     chatService
@@ -350,7 +352,19 @@ fun Route.conversationRoutes(
                         .map { it != null }
                         .distinctUntilChanged()
                 ) { conversation, isGenerating ->
-                    ConversationStreamPayload.Conversation(conversation.toDto(isGenerating))
+                    // The web protocol expects an absolute, complete snapshot. Never emit a page as one.
+                    val full = if (conversation.offset == 0 && conversation.atEnd) conversation else {
+                        val cached = prefix
+                        val source = if (cached != null && cached.window?.epoch == conversation.window?.epoch &&
+                            cached.messageNodes.size >= conversation.offset && isGenerating) cached else {
+                            val stored = checkNotNull(conversationRepo.getConversationById(uuid))
+                            stored.copy(window = conversation.window).also { prefix = it }
+                        }
+                        val nodes = source.messageNodes.take(conversation.offset) + conversation.messageNodes +
+                            source.messageNodes.drop(conversation.offset + conversation.messageNodes.size)
+                        conversation.copy(messageNodes = nodes, window = null)
+                    }
+                    ConversationStreamPayload.Conversation(full.toDto(isGenerating))
                 }
 
                 val errorEvents = chatService.errors.map { errors ->

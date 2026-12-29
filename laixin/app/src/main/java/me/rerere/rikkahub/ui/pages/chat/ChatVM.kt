@@ -68,7 +68,24 @@ class ChatVM(
 ) : ViewModel() {
     private val _conversationId: Uuid = Uuid.parse(id)
     val conversation: StateFlow<Conversation> = chatService.getConversationFlow(_conversationId)
-    var chatListInitialized by mutableStateOf(false) // 聊天列表是否已经滚动到底部
+    var chatListInitialized by mutableStateOf(false)
+    internal val reader = ChatReader(conversationRepo, conversation) {
+        chatService.addError(it, _conversationId, title = "历史读取失败，原文未改动")
+    }
+
+    private fun guarded(block: suspend () -> Unit) = viewModelScope.launch {
+        try { block() }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { chatService.addError(e, _conversationId, title = "未能保存，请重试") }
+    }
+
+    fun replaceNode(old: MessageNode, next: MessageNode) {
+        guarded { chatService.replaceNode(_conversationId, old, next) }
+    }
+
+    fun changePrompt(prompt: String?) {
+        guarded { chatService.changeHeader(_conversationId) { it.copy(customSystemPrompt = prompt) } }
+    }
 
     // 聊天输入状态 - 保存在 ViewModel 中避免 TransactionTooLargeException
     val inputState = ChatInputState()
@@ -288,7 +305,7 @@ class ChatVM(
     fun handleMessageEdit(parts: List<UIMessagePart>, messageId: Uuid) {
         if (parts.isEmptyInputMessage()) return
 
-        viewModelScope.launch {
+        guarded {
             chatService.editMessage(_conversationId, messageId, parts)
         }
     }
@@ -312,7 +329,7 @@ class ChatVM(
     }
 
     fun deleteMessage(message: UIMessage) {
-        viewModelScope.launch {
+        guarded {
             chatService.deleteMessage(_conversationId, message)
         }
     }
@@ -375,23 +392,14 @@ class ChatVM(
         }
     }
 
-    fun saveConversationAsync() {
-        viewModelScope.launch {
-            chatService.saveConversation(_conversationId, conversation.value)
-        }
-    }
-
     fun updateTitle(title: String) {
-        viewModelScope.launch {
-            val updatedConversation = conversation.value.copy(title = title)
-            chatService.saveConversation(_conversationId, updatedConversation)
-        }
+        guarded { chatService.changeHeader(_conversationId) { it.copy(title = title) } }
     }
 
     fun deleteConversation(conversation: Conversation) {
         if (conversation.id == _conversationId) keepDraft = false
         me.rerere.rikkahub.ui.tide.tideDrafts.forget(conversation.id.toString())
-        viewModelScope.launch {
+        guarded {
             conversationRepo.deleteConversation(conversation)
         }
     }
@@ -403,19 +411,9 @@ class ChatVM(
     }
 
     fun moveConversationToAssistant(conversation: Conversation, targetAssistantId: Uuid) {
-        viewModelScope.launch {
-            val conversationFull = conversationRepo.getConversationById(conversation.id) ?: return@launch
-            // 文件夹是助手内分组，切换助手后原文件夹在新助手下不可见，需清空归属避免会话丢失
-            val updatedConversation = conversationFull.copy(
-                assistantId = targetAssistantId,
-                folderId = null,
-            )
-            if (conversation.id == _conversationId) {
-                chatService.saveConversation(_conversationId, updatedConversation)
-                settingsStore.updateAssistant(targetAssistantId)
-            } else {
-                conversationRepo.updateConversation(updatedConversation)
-            }
+        guarded {
+            chatService.changeHeader(conversation.id) { it.copy(assistantId = targetAssistantId, folderId = null) }
+            if (conversation.id == _conversationId) settingsStore.updateAssistant(targetAssistantId)
         }
     }
 
@@ -425,8 +423,8 @@ class ChatVM(
 
     fun generateTitle(conversation: Conversation, force: Boolean = false) {
         viewModelScope.launch {
-            val conversationFull = conversationRepo.getConversationById(conversation.id) ?: return@launch
-            chatService.generateTitle(_conversationId, conversationFull, force)
+            val tail = conversationRepo.tail(conversation.id) ?: return@launch
+            chatService.generateTitle(conversation.id, tail, force)
         }
     }
 
@@ -440,14 +438,8 @@ class ChatVM(
         chatService.clearTranslationField(_conversationId, messageId)
     }
 
-    fun updateConversation(newConversation: Conversation) {
-        chatService.updateConversationState(_conversationId) {
-            newConversation
-        }
-    }
-
     fun toggleMessageFavorite(node: MessageNode) {
-        viewModelScope.launch {
+        guarded {
             val currentlyFavorited = favoriteRepository.isNodeFavorited(_conversationId, node.id)
             if (currentlyFavorited) {
                 favoriteRepository.removeNodeFavorite(_conversationId, node.id)
@@ -461,7 +453,7 @@ class ChatVM(
                     )
                 )
             }
-
+            reader.favorite(node.id, !currentlyFavorited)
             chatService.updateConversationState(_conversationId) { currentConversation ->
                 currentConversation.copy(
                     messageNodes = currentConversation.messageNodes.map { existingNode ->

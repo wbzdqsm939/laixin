@@ -206,6 +206,7 @@ internal fun TideAppearance(settings: Settings, vm: SettingVM) {
             Spacer(Modifier.height(17.dp))
             TideHomeOptions()
             TideRow(Glyph.Text, "消息显示", "${(16 * settings.displaySetting.fontSizeRatio).roundToInt()} sp") { messages = true }
+            TideRow(Glyph.Settings, "通知与 TTS", "消息通知、语音朗读") { nav.navigate(Screen.SettingDisplayNotification) }
             Section("更多选项")
             TideRow(Glyph.Moon, "AMOLED 暗色模式", toggle = amoled) { amoled = !amoled }
             if (supportsDynamic) TideRow(Glyph.Theme, "动态取色", toggle = settings.dynamicColor) { vm.setDynamicColor(!settings.dynamicColor) }

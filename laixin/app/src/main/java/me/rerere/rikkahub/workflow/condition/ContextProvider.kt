@@ -77,7 +77,7 @@ class ContextProvider(
         if (recent.isEmpty()) null
         else {
             val conv = recent.first()
-            val fullConv = conversationRepository.getConversationById(conv.id)
+            val fullConv = conversationRepository.tail(conv.id)
             val createdAt: LocalDateTime? =
                 fullConv?.messageNodes?.lastOrNull()?.messages?.lastOrNull()?.createdAt
             createdAt?.toInstant(TimeZone.currentSystemDefault())?.toEpochMilliseconds()

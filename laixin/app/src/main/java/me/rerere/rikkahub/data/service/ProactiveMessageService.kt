@@ -199,7 +199,7 @@ internal class LetterDelivery(private val context: Context) : KoinComponent {
         val providerImpl = providerManager.getProviderByType(providerSetting)
         val fixed = t.visit?.chat.orEmpty()
         val old = if (fixed.isNotEmpty()) {
-            conversationRepository.getConversationById(Uuid.parse(fixed)) ?: return "原会话已删除，已跳过"
+            conversationRepository.tail(Uuid.parse(fixed)) ?: return "原会话已删除，已跳过"
         } else conversationRepository.getRecentConversations(assistant.id, 1).firstOrNull()
         if (old != null && old.assistantId != assistant.id) return "会话归属变化，已跳过"
         val conversationId = old?.id ?: Uuid.random()
@@ -282,7 +282,7 @@ internal class LetterDelivery(private val context: Context) : KoinComponent {
             val finalMessage = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(UIMessagePart.Text(reply)),
                 modelId = model.id, usage = last.usage, finishedAt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()))
             session.saveMutex.withLock {
-                val saved = conversationRepository.getConversationById(conversationId)
+                val saved = conversationRepository.tail(conversationId)
                 if (old != null && saved == null) return "会话已删除，已跳过"
                 if (old != null && session.state.value.currentMessages.lastOrNull()?.id != latest?.id) return "聊天已改变，已跳过"
                 val current = saved ?: conversation

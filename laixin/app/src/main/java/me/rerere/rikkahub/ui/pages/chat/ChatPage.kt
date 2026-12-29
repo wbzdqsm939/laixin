@@ -172,22 +172,21 @@ fun ChatPage(
     }
 
     val chatListState = rememberLazyListState()
-    LaunchedEffect(nodeId, conversation.messageNodes.size) {
-        if (!vm.chatListInitialized && conversation.messageNodes.isNotEmpty()) {
-            if (nodeId != null) {
-                val index = conversation.messageNodes.filter { node ->
-                    val msg = node.currentMessage
-                    !(msg.role == me.rerere.ai.core.MessageRole.ASSISTANT && msg.toText().trim() == "[SKIP]") &&
-                        !(msg.role == me.rerere.ai.core.MessageRole.USER && msg.toText().contains("[主动消息上下文]"))
-                }.indexOfFirst { it.id == nodeId }
-                if (index >= 0) {
-                    chatListState.scrollToItem(index)
-                }
-            } else {
-                chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
-            }
+    LaunchedEffect(nodeId, vm.conversationReady) {
+        if (vm.conversationReady && !vm.chatListInitialized) {
+            if (nodeId != null) vm.reader.jump(chatListState, nodeId.toString())
+            else vm.reader.latest(chatListState)
             vm.chatListInitialized = true
         }
+    }
+    LaunchedEffect(vm, chatListState) {
+        me.rerere.rikkahub.service.LongChat.jump.collect { (chat, key) ->
+            if (id.toString() == chat) vm.reader.jump(chatListState, key)
+        }
+    }
+    LaunchedEffect(conversation.window?.version) {
+        while (vm.reader.busy) kotlinx.coroutines.delay(30)
+        vm.reader.refresh(chatListState)
     }
 
     val retry:((String)->Unit)?=if(loadingJob!=null || conversation.currentMessages.lastOrNull()?.getTools()?.any { it.isPending }==true) null else { prompt ->
@@ -308,6 +307,12 @@ private fun ChatPageContent(
     if (tidePreview) TidePreview { tidePreview = false }
 
     TTSAutoPlay(vm = vm, setting = setting, conversation = conversation)
+    val readingPage = vm.reader.display(conversation)
+    fun readyToSend(): Boolean {
+        if (vm.conversationReady && loadingJob == null && vm.conversationJob.value == null) return true
+        toaster.show("请等会话载入或本轮生成结束，草稿已保留", type = ToastType.Warning)
+        return false
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -353,6 +358,7 @@ private fun ChatPageContent(
                         vm.updateSettings(setting.copy(enableWebSearch = !enableWebSearch))
                     },
                     onSendClick = {
+                        if (!readyToSend()) return@ChatInput
                         if (!vm.workRecipientMatches()) {
                             toaster.show("作品的接收助手或模型已改变，请重新从预览发起", type = ToastType.Error)
                             return@ChatInput
@@ -369,12 +375,13 @@ private fun ChatPageContent(
                         } else {
                             vm.handleMessageSend(inputState.getContents())
                             scope.launch {
-                                chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
+                                vm.reader.latest(chatListState)
                             }
                         }
                         inputState.clearInput()
                     },
                     onVoiceMessage = { url, duration, transcript ->
+                        if (!readyToSend()) return@ChatInput
                         if (currentChatModel == null) {
                             toaster.show("请先选择模型", type = ToastType.Error)
                             return@ChatInput
@@ -389,10 +396,11 @@ private fun ChatPageContent(
                             )
                         )
                         scope.launch {
-                            chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
+                            vm.reader.latest(chatListState)
                         }
                     },
                     onLongSendClick = {
+                        if (!readyToSend()) return@ChatInput
                         if (inputState.isEditing()) {
                             vm.handleMessageEdit(
                                 parts = inputState.getContents(),
@@ -401,7 +409,7 @@ private fun ChatPageContent(
                         } else {
                             vm.handleMessageSend(content = inputState.getContents(), answer = false)
                             scope.launch {
-                                chatListState.requestScrollToItem(conversation.currentMessages.size + 5)
+                                vm.reader.latest(chatListState)
                             }
                         }
                         inputState.clearInput()
@@ -444,9 +452,10 @@ private fun ChatPageContent(
             ) {
             ChatList(
                 innerPadding = innerPadding,
-                conversation = conversation,
+                conversation = readingPage,
+                vm = vm,
                 state = chatListState,
-                loading = loadingJob != null,
+                loading = loadingJob != null && readingPage.atEnd,
                 processingStatus = processingStatus,
                 previewMode = previewMode,
                 settings = setting,
@@ -463,8 +472,9 @@ private fun ChatPageContent(
                 },
                 onForkMessage = {
                     scope.launch {
-                        val fork = vm.forkMessage(message = it)
-                        navigateToChatPage(navController, chatId = fork.id)
+                        runCatching { vm.forkMessage(message = it) }
+                            .onSuccess { fork -> navigateToChatPage(navController, chatId = fork.id) }
+                            .onFailure { toaster.show("分叉失败，原会话未修改", type = ToastType.Error) }
                     }
                 },
                 onDelete = {
@@ -475,17 +485,7 @@ private fun ChatPageContent(
                     }
                 },
                 onUpdateMessage = { newNode ->
-                    vm.updateConversation(
-                        conversation.copy(
-                            messageNodes = conversation.messageNodes.map { node ->
-                                if (node.id == newNode.id) {
-                                    newNode
-                                } else {
-                                    node
-                                }
-                            }
-                        ))
-                    vm.saveConversationAsync()
+                    readingPage.messageNodes.firstOrNull { it.id == newNode.id }?.let { vm.replaceNode(it, newNode) }
                 },
                 onClickSuggestion = { suggestion ->
                     if (inputState.isEditing() || !inputState.isEmpty() || inputState.messageContent.isNotEmpty()) {
@@ -498,11 +498,9 @@ private fun ChatPageContent(
                 onClearTranslation = { message ->
                     vm.clearTranslationField(message.id)
                 },
-                onJumpToMessage = { index ->
+                onJumpToMessage = { node ->
                     previewMode = false
-                    scope.launch {
-                        chatListState.animateScrollToItem(index)
-                    }
+                    scope.launch { vm.reader.jump(chatListState, node.toString()) }
                 },
                 onToolApproval = { toolCallId, approved, reason ->
                     vm.handleToolApproval(toolCallId, approved, reason)
@@ -514,8 +512,7 @@ private fun ChatPageContent(
                     vm.toggleMessageFavorite(node)
                 },
                 onConversationSystemPromptChange = { newPrompt ->
-                    vm.updateConversation(conversation.copy(customSystemPrompt = newPrompt))
-                    vm.saveConversationAsync()
+                    vm.changePrompt(newPrompt)
                 },
             )
 
@@ -530,8 +527,7 @@ private fun ChatPageContent(
             ) {
                 if (setting.getAssistantById(conversation.assistantId)?.allowConversationSystemPrompt == true) {
                     ConversationSystemPromptButton(conversation.customSystemPrompt) { prompt ->
-                        vm.updateConversation(conversation.copy(customSystemPrompt = prompt))
-                        vm.saveConversationAsync()
+                        vm.changePrompt(prompt)
                     }
                 }
             }

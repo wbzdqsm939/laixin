@@ -39,26 +39,29 @@ object LongChat {
         a.finishWrite(stream)
         check(read(f)?.toString() == o.toString())
     }
-    fun save(c:Context,id:String,ms:List<UIMessage>,start:Int,end:Int,summary:String,segment:String) {
-        val root = dir(c,id)
+    fun savePage(c: Context, id: String, epoch: String, start: Int, end: Int, last: UIMessage,
+        summary: String, segment: String, manual: Boolean) {
+        require(end > start && summary.isNotBlank())
+        val root = dir(c, id)
         root.mkdirs()
-        val o = JSONObject().put("count",end).put("start",start).put("last",ms[end-1].id.toString())
-            .put("hash",fingerprint(ms,end)).put("date",ms[end-1].createdAt.toString().take(10))
-        write(File(root,"$end.part"),JSONObject(o.toString()).put("text",segment))
-        write(File(root,"latest"),o.put("summary",summary))
+        val meta = JSONObject().put("count", end).put("start", start).put("epoch", epoch)
+            .put("last", last.id.toString()).put("manual", manual).put("date", last.createdAt.toString().take(10))
+        write(File(root, "$end.part"), JSONObject(meta.toString()).put("text", segment))
+        write(File(root, "latest"), meta.put("summary", summary))
     }
-    fun history(c:Context,id:String,ms:List<UIMessage>):List<Pair<Int,String>> {
-        val root = dir(c,id)
-        var n = latest(c,id)?.optInt("count") ?: 0
-        val list = mutableListOf<Pair<Int,String>>()
-        if(n !in 1..ms.size || latest(c,id)?.optString("hash")!=fingerprint(ms,n)) return emptyList()
-        while(n in 1..ms.size) {
-            val o = read(File(root,"$n.part")) ?: break
-            val start = o.optInt("start")
-            if(start !in 0 until n) break
-            if(o.optString("last")==ms[n-1].id.toString()) list.add(start to "${o.optString("date")} · 第 ${start+1}–$n 条\n${o.optString("text")}")
-            n = start
+
+    fun history(c: Context, id: String, epoch: String, total: Int): List<Pair<Int, String>> {
+        val marker = latest(c, id) ?: return emptyList()
+        if (marker.optString("epoch") != epoch) return emptyList()
+        var n = marker.optInt("count")
+        return buildList {
+            while (n in 1..total) {
+                val o = read(File(dir(c,id), "$n.part")) ?: break
+                val start = o.optInt("start")
+                if (start !in 0 until n || o.optString("epoch") != epoch) break
+                add(start to "${o.optString("date")} · 第 ${start + 1}–$n 条\n${o.optString("text")}")
+                n = start
+            }
         }
-        return list
     }
 }

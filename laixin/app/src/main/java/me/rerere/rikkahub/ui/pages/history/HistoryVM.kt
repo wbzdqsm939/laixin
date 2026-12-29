@@ -38,6 +38,18 @@ class HistoryVM(
         Log.e(TAG, "Error: ${it.message}")
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    suspend fun deleteAfterUndo(conversation: Conversation): Boolean = try {
+        if (assistant.value?.id != conversation.assistantId) false else {
+            val latest = conversationRepo.windows.page(conversation.id, limit = 1)
+            when {
+                latest == null -> true
+                latest.assistantId != conversation.assistantId || latest.updateAt != conversation.updateAt -> false
+                else -> { conversationRepo.deleteConversation(latest); true }
+            }
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (_: Exception) { false }
+
     fun deleteConversation(conversation: Conversation) {
         viewModelScope.launch {
             conversationRepo.deleteConversation(conversation)

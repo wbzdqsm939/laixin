@@ -125,7 +125,7 @@ internal fun WorkStudio(
                     }) { Text("导出网页") }
                     if (work != null && original.conversation != null) TextButton(onClick = {
                         scope.workAction(context) {
-                            val chat = checkNotNull(chats.getConversationById(Uuid.parse(original.conversation))) { "原对话已删除，作品仍可使用" }
+                            val chat = checkNotNull(chats.windows.page(Uuid.parse(original.conversation), target = original.node)) { "原对话已删除，作品仍可使用" }
                             val node = chat.messageNodes.find { it.id.toString() == original.node }
                             if (node == null) context.notifyWork("原消息不存在，已打开原对话")
                             else if (node.currentMessage.id.toString() != original.message) context.notifyWork("原消息分支已切换，已定位到同一消息组")
@@ -221,7 +221,7 @@ private fun WorkRequest(
                     scope.workAction(context) {
                         try {
                             val destination = if (useNew) Uuid.random() else {
-                                val chat = checkNotNull(chats.getConversationById(Uuid.parse(checkNotNull(origin.conversation)))) {
+                                val chat = checkNotNull(chats.tail(Uuid.parse(checkNotNull(origin.conversation)))) {
                                     "来源对话已删除，请选择新对话"
                                 }
                                 check(chat.assistantId.toString() == origin.assistant) { "来源助手已改变，请选择新对话" }

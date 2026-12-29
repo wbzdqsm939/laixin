@@ -21,21 +21,6 @@ import me.rerere.rikkahub.data.db.AppDatabase
 private const val DEFAULT_LIMIT = 5
 private const val MAX_PER_CONVERSATION = 2
 
-/** 从 messages JSON 里截出关键词前后的上下文，去掉 JSON 转义噪音。 */
-private fun snippetOf(rawText: String, keyword: String): String {
-    val lowered = rawText.lowercase()
-    val idx = lowered.indexOf(keyword.lowercase())
-    if (idx < 0) return rawText.take(120)
-    val start = (idx - 60).coerceAtLeast(0)
-    val end = (idx + keyword.length + 60).coerceAtMost(rawText.length)
-    return rawText.substring(start, end)
-        .replace("\\n", " ")
-        .replace("\\\"", "\"")
-        .replace("\\", "")
-        .replace(Regex("\\s+"), " ")
-        .trim()
-}
-
 fun searchChatHistoryTool(db: AppDatabase, assistantId: String?): Tool = Tool(
     name = "search_chat_history",
     description = """
@@ -72,48 +57,49 @@ fun searchChatHistoryTool(db: AppDatabase, assistantId: String?): Tool = Tool(
             try {
                 val owner = requireNotNull(assistantId)
                 // Scope BEFORE limiting matches: other assistants cannot crowd out this assistant's results.
-                val titleById = mutableMapOf<String, String>()
-                val refs = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val titles = mutableMapOf<String, String>()
+                val perChat = mutableMapOf<String, Int>()
+                val term = query.take(200)
+                val picked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     db.openHelper.readableDatabase.query(
-                        """SELECT n.id, n.conversation_id, n.node_index, c.title
-                           FROM message_node n INNER JOIN conversationentity c ON c.id = n.conversation_id
-                           WHERE c.assistant_id = ? AND instr(lower(n.messages), lower(?)) > 0
-                           ORDER BY c.update_at DESC, n.node_index DESC LIMIT ?""",
-                        arrayOf<Any>(owner, query, limit * 20)
+                        """WITH selected AS (
+                            SELECT n.id AS node, n.conversation_id AS chat, n.node_index AS pos, c.title AS title,
+                                c.update_at AS recent,
+                                (SELECT group_concat(coalesce(json_extract(p.value,'$.text'),
+                                    json_extract(p.value,'$.transcript')),char(10))
+                                 FROM json_each(n.messages,'$['||n.select_index||'].parts') p) AS body
+                            FROM message_node n JOIN conversationentity c ON c.id=n.conversation_id
+                            WHERE c.assistant_id=? AND lower(json_extract(n.messages,'$['||n.select_index||'].role'))
+                                IN ('user','assistant'))
+                            SELECT node,chat,pos,title,substr(body,max(1,instr(lower(body),lower(?))-60),320)
+                            FROM selected WHERE instr(lower(body),lower(?))>0 AND trim(body)!='[SKIP]'
+                            AND instr(body,'[主动消息上下文]')=0 ORDER BY recent DESC, pos DESC LIMIT ?""",
+                        arrayOf<Any>(owner, term, term, limit * 20)
                     ).use { cursor ->
                         buildList {
-                            while (cursor.moveToNext()) {
+                            while (size < limit && cursor.moveToNext()) {
                                 val chat = cursor.getString(1)
-                                titleById[chat] = cursor.getString(3).ifBlank { "未命名会话" }
-                                add(me.rerere.rikkahub.data.db.entity.MessageNodeRefRow(cursor.getString(0), chat, cursor.getInt(2)))
+                                val used = perChat[chat] ?: 0
+                                if (used >= MAX_PER_CONVERSATION) continue
+                                titles[chat] = cursor.getString(3).ifBlank { "未命名会话" }
+                                perChat[chat] = used + 1
+                                val ref = me.rerere.rikkahub.data.db.entity.MessageNodeRefRow(
+                                    cursor.getString(0), chat, cursor.getInt(2))
+                                add(ref to cursor.getString(4))
                             }
                         }
                     }
                 }
 
-                // 逐条取消息正文，单条过大时跳过，不让整次搜索失败
-                val picked = mutableListOf<Triple<me.rerere.rikkahub.data.db.entity.MessageNodeRefRow, String, String>>()
-                val perConversation = mutableMapOf<String, Int>()
-                for (ref in refs) {
-                    if (picked.size >= limit) break
-                    val used = perConversation[ref.conversationId] ?: 0
-                    if (used >= MAX_PER_CONVERSATION) continue
-                    val raw = runCatching {
-                        db.messageNodeDao().getNodesByIds(listOf(ref.id)).firstOrNull()?.messages
-                    }.getOrNull() ?: continue
-                    perConversation[ref.conversationId] = used + 1
-                    picked.add(Triple(ref, raw, snippetOf(raw, query)))
-                }
-
                 listOf(UIMessagePart.Text(buildJsonObject {
                     put("success", true)
-                    put("hits", refs.size)
+                    put("hits", picked.size)
                     put("shown", picked.size)
                     put("meta", "当前助手 · 显示 ${picked.size} 条匹配记录")
                     put("results", buildJsonArray {
-                        picked.forEach { (ref, _, snippet) ->
+                        picked.forEach { (ref, snippet) ->
                             add(buildJsonObject {
-                                put("conversation_title", titleById[ref.conversationId] ?: "未命名会话")
+                                put("conversation_title", titles[ref.conversationId] ?: "未命名会话")
                                 put("conversation_id", ref.conversationId)
                                 put("message_index", ref.nodeIndex)
                                 put("snippet", snippet)
@@ -121,7 +107,8 @@ fun searchChatHistoryTool(db: AppDatabase, assistantId: String?): Tool = Tool(
                         }
                     })
                 }.toString()))
-            } catch (e: Exception) {
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
                 listOf(UIMessagePart.Text(buildJsonObject {
                     put("success", false)
                     put("error", "未能搜索当前助手的聊天记录")

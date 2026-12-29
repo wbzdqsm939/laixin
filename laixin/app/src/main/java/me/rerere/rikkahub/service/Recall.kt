@@ -6,7 +6,7 @@ object Recall {
         if(merged.isBlank() || merged==old.trim()) return null
         return merged to raw.substringAfter("<<<SEGMENT>>>",merged).trim().ifBlank { merged }
     }
-    private fun words(text:String):Set<String> = Regex("[a-z0-9]{2,}|[一-龥]+")
+    internal fun words(text:String):Set<String> = Regex("[a-z0-9]{2,}|[一-龥]+")
         .findAll(text.lowercase()).flatMap { match ->
             val s=match.value
             if(s.first()<'一') listOf(s) else s.windowed(2)

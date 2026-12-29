@@ -43,6 +43,7 @@ class MessageFtsManager(private val database: AppDatabase) {
      * 非主线程的协程里，不需要这里再兜底。
      */
     suspend fun indexConversation(conversation: Conversation) {
+        require(conversation.window == null)
         try {
             database.withTransaction {
                 val conversationId = conversation.id.toString()
@@ -55,7 +56,7 @@ class MessageFtsManager(private val database: AppDatabase) {
     }
 
     /** Caller holds the Room transaction; failed writes must propagate to an additive import. */
-    internal fun indexImportedNode(conversation: Conversation, node: MessageNode) {
+    internal fun indexImportedNode(conversation: Conversation, node: MessageNode, track: Boolean = false) {
         val conversationId = conversation.id.toString()
         node.messages.forEach { message ->
             val text = message.extractFtsText()
@@ -71,7 +72,24 @@ class MessageFtsManager(private val database: AppDatabase) {
                         conversation.updateAt.toEpochMilli().toString(),
                     )
                 )
+                if (track) db.execSQL(
+                    "INSERT OR REPLACE INTO inkwell_search_rows(node,search_row) VALUES (?,last_insert_rowid())",
+                    arrayOf(node.id.toString())
+                )
             }
+        }
+    }
+    internal fun removeNode(chat: String, node: String) {
+        val mapped = db.query("SELECT search_row FROM inkwell_search_rows WHERE node=?", arrayOf(node)).use {
+            buildList { while (it.moveToNext()) add(it.getLong(0)) }
+        }
+        if (mapped.isEmpty()) {
+            db.execSQL("DELETE FROM message_fts WHERE node_id=? AND conversation_id=?", arrayOf(node, chat))
+        } else {
+            for (row in mapped) db.execSQL(
+                "DELETE FROM message_fts WHERE rowid=? AND node_id=? AND conversation_id=?", arrayOf<Any>(row, node, chat)
+            )
+            db.execSQL("DELETE FROM inkwell_search_rows WHERE node=?", arrayOf(node))
         }
     }
 

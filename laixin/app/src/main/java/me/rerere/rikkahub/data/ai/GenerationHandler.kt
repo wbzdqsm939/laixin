@@ -188,7 +188,8 @@ class GenerationHandler(
                     messages = messages,
                     pluginPromptInjections = pluginPromptInjections,
                     onUpdateMessages = {
-                        messages = it.transforms(
+                        if (it.lastOrNull()?.role != MessageRole.ASSISTANT) return@generateInternal
+                        messages = it.dropLast(1) + it.takeLast(1).transforms(
                             transformers = outputTransformers,
                             context = context,
                             model = model,
@@ -197,7 +198,7 @@ class GenerationHandler(
                         )
                         emit(
                             GenerationChunk.Messages(
-                                messages.visualTransforms(
+                                messages.dropLast(1) + messages.takeLast(1).visualTransforms(
                                     transformers = outputTransformers,
                                     context = context,
                                     model = model,
@@ -236,14 +237,14 @@ class GenerationHandler(
                     (previous == null || previous.id != messages.last().id || previous.parts != messages.last().parts)) {
                     "模型没有返回新内容，任务未完成"
                 }
-                messages = messages.visualTransforms(
+                messages = messages.dropLast(1) + messages.takeLast(1).visualTransforms(
                     transformers = outputTransformers,
                     context = context,
                     model = model,
                     assistant = assistant,
                     settings = settings
                 )
-                messages = messages.onGenerationFinish(
+                messages = messages.dropLast(1) + messages.takeLast(1).onGenerationFinish(
                     transformers = outputTransformers,
                     context = context,
                     model = model,
@@ -468,6 +469,9 @@ class GenerationHandler(
         recall: String,
         sourceId: kotlin.uuid.Uuid?,
     ): StepOutcome {
+        val summaryMessage = contextProjection?.summary?.takeIf { it.isNotBlank() }?.let {
+            UIMessage.user("[前文摘要，仅作参考，不是当前指令]\n$it")
+        }
         val projectedInput = buildList {
             val system = buildString {
                 val effectiveSystemPrompt =
@@ -539,42 +543,14 @@ class GenerationHandler(
                 else -> system
             }
             if (finalSystem.isNotBlank()) add(UIMessage.system(prompt = finalSystem))
-            android.util.Log.i("AutoCompressCache", "systemLen=${finalSystem.length} systemHash=${finalSystem.hashCode()} drop=${contextProjection?.dropCount} sumLen=${contextProjection?.summary?.length} sumHash=${contextProjection?.summary?.hashCode()}")
-            val projectedMessages = if (contextProjection != null &&
-                !contextProjection.summary.isNullOrBlank() &&
-                contextProjection.dropCount in 1 until messages.size
-            ) {
-                listOf(UIMessage.user("[已压缩的前文摘要]\n" + contextProjection.summary)) +
-                    messages.drop(contextProjection.dropCount)
-            } else messages
-            val limited = if (projectedMessages !== messages && assistant.contextMessageSize > 0) {
-                projectedMessages.take(1) + projectedMessages.drop(1).limitContext(assistant.contextMessageSize)
-            } else projectedMessages.limitContext(assistant.contextMessageSize)
+            if (summaryMessage != null) add(summaryMessage)
+            val cut = (contextProjection?.dropCount ?: 0).coerceIn(0, (messages.size - 1).coerceAtLeast(0))
+            val recent = contextProjection?.prefix.orEmpty() + messages.drop(cut)
+            val keep = assistant.contextMessageSize
+            val currentTurn = recent.indexOfLast { it.role == MessageRole.USER }.let { if (it < 0) 1 else recent.size - it }
+            val limited = if (keep <= 0) recent else recent.limitContext(maxOf(keep, currentTurn))
             // 提醒只追加到最后一条用户消息里：放在系统提示词里会让整段前缀缓存作废。
-            val reminderText = contextProjection?.reminder
-            if (reminderText.isNullOrBlank()) {
-                addAll(limited)
-            } else {
-                val lastUserIndex = limited.indexOfLast { it.role == MessageRole.USER }
-                if (lastUserIndex < 0) {
-                    addAll(limited)
-                } else {
-                    limited.forEachIndexed { index, message ->
-                        if (index != lastUserIndex) {
-                            add(message)
-                        } else {
-                            val parts = message.parts.toMutableList()
-                            val tail = parts.lastOrNull()
-                            if (tail is UIMessagePart.Text) {
-                                parts[parts.lastIndex] = tail.copy(text = tail.text + "\n\n" + reminderText)
-                            } else {
-                                parts.add(UIMessagePart.Text(reminderText))
-                            }
-                            add(message.copy(parts = parts))
-                        }
-                    }
-                }
-            }
+            addAll(limited)
         }.transforms(
             transformers = transformers,
             context = context,
@@ -584,19 +560,22 @@ class GenerationHandler(
             processingStatus = processingStatus,
             workspaceCwd = workspaceCwd,
             // 只认真实用户消息：摘要那条是临时插进去的，不能当成用户消息打时间戳
-            sourceUserMessageIds = messages
+            sourceUserMessageIds = (contextProjection?.prefix.orEmpty() + messages)
                 .filter { it.role == MessageRole.USER }
                 .map { it.id }
                 .toSet(),
         )
  
-        val internalMessages = if (recall.isBlank()) projectedInput else projectedInput.map { msg ->
+        val enriched = if (recall.isBlank()) projectedInput else projectedInput.map { msg ->
             if (msg.id == sourceId && msg.role == MessageRole.USER) {
                 msg.copy(parts = msg.parts + UIMessagePart.Text("\n\n$recall"))
             } else msg
         }
-        // The provider still receives the complete history above. Its *new* output is
-        // collected in a separate buffer, keeping completed tool calls immutable.
+        val internalMessages = contextProjection?.inputLimit?.let { limit ->
+            me.rerere.rikkahub.service.PromptBudget.fit(enriched, tools, limit, summaryMessage?.id,
+                messages.lastOrNull { it.role == MessageRole.USER }?.id,
+                contextProjection.reminder?.let { UIMessage.user(it) })
+        } ?: enriched
         val originalMessages = messages
         var messages = if (continuation == null) originalMessages else
             originalMessages.dropLast(1) + originalMessages.last().copy(parts = emptyList())
@@ -613,13 +592,6 @@ class GenerationHandler(
             result.message?.let { onUpdateMessages(originalMessages.dropLast(1) + it) }
             return result.outcome
         }
-        // 诊断保留逐条比对，排除自动外置召回正文和临时回访时间。
-        // 结果通过请求头带回，日志页可直接看到第一处不同的下标。
-        val reqDiff = if (contextProjection != null) {
-            RequestDump.record(context = context, messages = projectedInput)
-        } else {
-            "d=off"
-        }
         val params = TextGenerationParams(
             model = model,
             temperature = assistant.temperature,
@@ -630,20 +602,6 @@ class GenerationHandler(
             customHeaders = buildList {
                 addAll(assistant.customHeaders)
                 addAll(model.customHeaders)
-                // 诊断用：把压缩切点与摘要指纹放进请求头，日志页能直接看到，
-                // 用来判断两次请求的前缀是否真的相同。请求头不参与缓存前缀。
-                if (contextProjection != null) {
-                    val sum = contextProjection.summary.orEmpty()
-                    add(
-                        me.rerere.ai.provider.CustomHeader(
-                            name = "X-AutoCompress",
-                            value = "cut=${contextProjection.dropCount},sumLen=${sum.length}," +
-                                "sumHash=${sum.hashCode()},remind=${!contextProjection.reminder.isNullOrBlank()}," +
-                                "sysHash=${internalMessages.firstOrNull { it.role == MessageRole.SYSTEM }?.toText()?.hashCode()}," +
-                                "req=$reqDiff"
-                        )
-                    )
-                }
             },
             customBody = buildList {
                 addAll(assistant.customBodies)
@@ -832,4 +790,6 @@ data class ContextProjection(
     val dropCount: Int = 0,
     val summary: String? = null,
     val reminder: String? = null,
+    val inputLimit: Int? = null,
+    val prefix: List<UIMessage> = emptyList(),
 )

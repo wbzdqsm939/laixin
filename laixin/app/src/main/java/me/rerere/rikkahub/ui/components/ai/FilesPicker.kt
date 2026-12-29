@@ -200,7 +200,7 @@ internal fun FilesPicker(
             trailingContent = {
                 if (conversation.messageNodes.isNotEmpty()) {
                     Text(
-                        text = stringResource(R.string.chat_page_message_count, conversation.messageNodes.size),
+                        text = stringResource(R.string.chat_page_message_count, conversation.totalNodes),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -349,7 +349,7 @@ private fun AutoCompressDialog(
                 if (assistant.autoCompressEnabled) {
                     AutoCompressStepperRow(
                         label = stringResource(R.string.assistant_page_auto_compress_trigger),
-                        description = stringResource(R.string.assistant_page_auto_compress_trigger_desc),
+                        description = "达到设定条数后分批整理；接近容量或启用字符阈值时可提前。每次最多请求一批。",
                         value = assistant.autoCompressTriggerCount,
                         min = maxOf(20, assistant.autoCompressKeepCount + 1),
                         max = 2000,
@@ -360,7 +360,7 @@ private fun AutoCompressDialog(
                     )
                     AutoCompressStepperRow(
                         label = stringResource(R.string.assistant_page_auto_compress_keep),
-                        description = stringResource(R.string.assistant_page_auto_compress_keep_desc),
+                        description = "常规摘要保留的近期原文条数；实际发送仍受模型容量和输入预算限制。",
                         value = assistant.autoCompressKeepCount,
                         min = 5,
                         max = maxOf(5, assistant.autoCompressTriggerCount - 1),

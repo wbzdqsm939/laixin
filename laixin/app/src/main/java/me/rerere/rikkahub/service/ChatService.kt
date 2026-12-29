@@ -384,10 +384,11 @@ class ChatService(
     suspend fun initializeConversation(conversationId: Uuid) {
         val activeSession = getOrCreateSession(conversationId)
         // 重新打开长任务时，避免旧的数据库快照覆盖仍在生成的消息。
-        val stored = conversationRepo.getConversationById(conversationId)
-        val conversation = if (activeSession.getJob() != null) activeSession.state.value else stored
+        val conversation = activeSession.saveMutex.withLock {
+            if (activeSession.getJob() != null && activeSession.state.value.window != null) activeSession.state.value
+            else conversationRepo.tail(conversationId)?.also { activeSession.state.value = it }
+        }
         if (conversation != null) {
-            updateConversation(conversationId, conversation)
             // 只有当前选中助手与该对话的助手不一致时才写 DataStore，
             // 避免每次打开/切换对话都无条件写入 SELECT_ASSISTANT 触发 settingsFlow 全量重组
             val currentSettings = settingsStore.settingsFlow.value
@@ -445,6 +446,16 @@ class ChatService(
         }
     }
 
+    internal suspend fun prepareIncoming(conversationId: Uuid, assistantId: Uuid) {
+        val session = getOrCreateSession(conversationId)
+        session.saveMutex.withLock {
+            check(session.getJob() == null)
+            val saved = conversationRepo.tail(conversationId)
+            check(saved == null || saved.assistantId == assistantId)
+            session.state.value = saved ?: Conversation.ofId(conversationId, assistantId, newConversation = true)
+        }
+    }
+
     fun sendMessage(conversationId: Uuid, content: List<UIMessagePart>, answer: Boolean = true) {
         if (!content.isEmptyInputMessage()) dispatchMessage(conversationId,content,answer,null)
     }
@@ -458,8 +469,16 @@ class ChatService(
                 // 读取最新状态 -> 追加用户消息 -> 落库，整体加锁。
                 // 防止跟同一时刻可能在跑的标题生成/建议生成/语音通话挂断反馈互相覆盖对方刚写入的消息。
                 val (assistant, processedContent) = session.saveMutex.withLock {
-                    val latestConversation = if(run==null) session.state.value else {
-                        val saved=conversationRepo.getConversationById(conversationId) ?: error("会话已删除")
+                    val latestConversation = if (run == null) {
+                        val current = session.state.value
+                        when {
+                            current.newConversation && current.window == null -> current
+                            current.atEnd && current.window != null && current.messageNodes.size <= 96 &&
+                                current.messageNodes === current.window.base -> current
+                            else -> checkNotNull(conversationRepo.tail(conversationId)) { "请等会话载入后重试" }
+                        }
+                    } else {
+                        val saved=conversationRepo.tail(conversationId) ?: error("会话已删除")
                         check(run.valid() && saved.assistantId.toString()==run.task.assistantId && settings.getAssistantById(saved.assistantId)!=null)
                         check(saved.currentMessages.lastOrNull()?.getTools()?.none { it.isPending }!=false)
                         kotlinx.coroutines.currentCoroutineContext().ensureActive()
@@ -470,6 +489,7 @@ class ChatService(
                     val processedContent = preprocessUserInputParts(content, assistant)
 
                     val newConversation = latestConversation.copy(
+                        updateAt = Instant.now(),
                         messageNodes = latestConversation.messageNodes + UIMessage(
                             id = run?.id ?: Uuid.random(),
                             role = MessageRole.USER,
@@ -531,7 +551,13 @@ class ChatService(
                 addError(e, conversationId, title = context.getString(R.string.error_title_send_message))
             }
         }
-        if(run==null) session.setJob(job) else {
+        if (run == null) {
+            if (!session.tryClaimGeneration(job)) {
+                job.cancel()
+                addError(IllegalStateException("请等本轮回复完成后再发送"), conversationId, title = "消息未发送")
+                return false
+            }
+        } else {
             if(!session.tryClaimGeneration(job)) { job.cancel(); return false }
             run.job=job
             job.invokeOnCompletion { if(it!=null) run.done.complete("已取消") }
@@ -577,13 +603,13 @@ class ChatService(
 
         session.saveMutex.withLock {
             // 优先从数据库读取完整对话，避免 session 被 idle 清除后用空对话覆盖数据库已有数据
-            val currentConversation = conversationRepo.getConversationById(conversationId)
-                ?: session.state.value
+            if (session.getJob() != null) return@withLock
+            val currentConversation = conversationRepo.tail(conversationId)
+                ?: session.state.value.takeIf { it.newConversation } ?: return@withLock
             val updated = currentConversation.copy(
                 messageNodes = currentConversation.messageNodes + aiMessage.toMessageNode(),
                 updateAt = java.time.Instant.now()
             )
-            updateConversation(conversationId, updated)
             saveConversation(conversationId, updated)
         }
     }
@@ -613,7 +639,7 @@ class ChatService(
 
                 val settings = settingsStore.settingsFlow.first()
                 // 优先从数据库取完整对话, 避免 session 被 idle 清除后用空对话覆盖
-                val currentConversation = conversationRepo.getConversationById(conversationId)
+                val currentConversation = conversationRepo.tail(conversationId)
                     ?: getConversationFlow(conversationId).value
                 val assistant = settings.getAssistantById(currentConversation.assistantId)
                     ?: settings.getCurrentAssistant()
@@ -634,7 +660,7 @@ class ChatService(
                 }
 
                 // 记录生成开始前的消息节点数量，作为"生成期间是否有新消息插入"的判断基准
-                val nodeCountBeforeGeneration = currentConversation.messageNodes.size
+                val nodeCountBeforeGeneration = currentConversation.totalNodes
 
                 val eventDescription = "[系统事件] 你刚刚主动发起的语音通话邀请被用户直接挂断了（拒接，未接听）。请用你自己的语气自然地回应这件事，简短即可，不要提及\"系统事件\"\"工具\"等技术词汇，不要用引号或标注包裹，就当作正常聊天说一句话。"
 
@@ -673,10 +699,10 @@ class ChatService(
                 }
 
                 // 生成耗时期间，用户可能已经发了新消息 —— 这种情况下这句"被挂断了"的抱怨已经不合语境，直接放弃写入
-                val latestConversation = conversationRepo.getConversationById(conversationId)
+                val latestConversation = conversationRepo.tail(conversationId)
                     ?: getConversationFlow(conversationId).value
-                val newNodesSinceStart = if (latestConversation.messageNodes.size > nodeCountBeforeGeneration) {
-                    latestConversation.messageNodes.subList(nodeCountBeforeGeneration, latestConversation.messageNodes.size)
+                val newNodesSinceStart = if (latestConversation.totalNodes > nodeCountBeforeGeneration) {
+                    latestConversation.messageNodes.takeLast(latestConversation.totalNodes - nodeCountBeforeGeneration)
                 } else {
                     emptyList()
                 }
@@ -734,43 +760,46 @@ class ChatService(
         regenerateAssistantMsg: Boolean = true
     ) {
         val session = getOrCreateSession(conversationId)
-        session.getJob()?.cancel()
-
-        val job = appScope.launch {
+        val job = appScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            var restore = false
             try {
-                if (message.role == MessageRole.USER) {
-                    // 如果是用户消息，则截止到当前消息
-                    session.saveMutex.withLock {
-                        val conversation = session.state.value
-                        val node = conversation.getMessageNodeByMessage(message)
-                        val indexAt = conversation.messageNodes.indexOf(node)
-                        val newConversation = conversation.copy(
-                            messageNodes = conversation.messageNodes.subList(0, indexAt + 1)
-                        )
-                        saveConversation(conversationId, newConversation)
+                if (!regenerateAssistantMsg && message.role != MessageRole.USER) return@launch
+                val range = session.saveMutex.withLock {
+                    val page = forMessage(conversationId, message.id, 94)
+                    val index = page.messageNodes.indexOfFirst { it.currentMessage.id == message.id }
+                    check(index >= 0) { "消息已切换分支，请重新选择" }
+                    val end = if (message.role == MessageRole.USER) index + 1 else index
+                    check(end > 0 && page.messageNodes[end - 1].role == MessageRole.USER) {
+                        "未找到相邻的用户输入，原文已保留。可从用户消息创建分叉。"
                     }
-                    handleMessageComplete(conversationId)
-                } else {
-                    if (regenerateAssistantMsg) {
-                        val conversation = session.state.value
-                        val node = conversation.getMessageNodeByMessage(message)
-                        val nodeIndex = conversation.messageNodes.indexOf(node)
-                        handleMessageComplete(conversationId, messageRange = 0..<nodeIndex)
-                    } else {
+                    val next = page.messageNodes.getOrNull(end)
+                    check(next?.role == MessageRole.ASSISTANT || (next == null && page.atEnd)) {
+                        "下一条不是助手回复，请先从这里分叉，原消息已保留"
+                    }
+                    restore = !page.atEnd || end < page.messageNodes.lastIndex
+                    updateConversation(conversationId, page)
+                    0 until end
+                }
+                handleMessageComplete(conversationId, messageRange = range)
+                if (!restore) _generationDoneFlow.emit(conversationId)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                addError(e, conversationId, title = context.getString(R.string.error_title_regenerate_message))
+            } finally {
+                if (restore || session.state.value.window != null) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                         session.saveMutex.withLock {
-                            saveConversation(conversationId, session.state.value)
+                            runCatching { conversationRepo.tail(conversationId)?.let { session.state.value = it } }
+                                .onFailure { addError(it, conversationId, title = "重新载入失败") }
                         }
                     }
                 }
-
-                _generationDoneFlow.emit(conversationId)
-            } catch (e: Exception) {
-                Log.e(TAG, "regenerateAtMessage failed, conversationId=$conversationId", e)
-                addError(e, conversationId, title = context.getString(R.string.error_title_regenerate_message))
             }
         }
-
-        session.setJob(job)
+        if (session.tryClaimGeneration(job)) job.start() else {
+            job.cancel()
+            addError(IllegalStateException("请先结束当前生成"), conversationId, title = "无法重新生成")
+        }
     }
 
     // ---- 处理工具调用审批 ----
@@ -790,7 +819,7 @@ class ChatService(
         val expired=ticket!=null && sourceRun?.valid()!=true
         session.getJob()?.cancel()
 
-        val job = appScope.launch {
+        val job = appScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 val newApprovalState = when {
                     expired -> ToolApprovalState.Denied("定时任务已过期")
@@ -844,6 +873,7 @@ class ChatService(
         }
 
         session.setJob(job)
+        job.start()
     }
 
     // ---- 处理消息补全 ----
@@ -857,8 +887,9 @@ class ChatService(
         val initialConversation = getConversationFlow(conversationId).value
         val assistant = settings.getAssistantById(initialConversation.assistantId)
             ?: settings.getCurrentAssistant()
-        val source=initialConversation.currentMessages.lastOrNull { it.role==MessageRole.USER }?.id
-        val owner=taskRun ?: source?.let { TaskRun.active[it] }
+        val source = initialConversation.currentMessages.take(messageRange?.let { it.endInclusive + 1 }
+            ?: initialConversation.messageNodes.size).lastOrNull { it.role == MessageRole.USER }?.id
+        val owner = taskRun ?: source?.let { TaskRun.active[it] }
         if(owner!=null) {
             check(owner.valid() && owner.id==source && assistant.id.toString()==owner.task.assistantId)
             owner.job=kotlinx.coroutines.currentCoroutineContext()[Job]
@@ -881,6 +912,7 @@ class ChatService(
         val generationJob = kotlinx.coroutines.currentCoroutineContext()[Job]
         var lastCheckpoint: List<UIMessage>? = null
         var lastSave = 0L
+        var lastDraft = System.nanoTime()
         runCatching {
 
             // reset suggestions
@@ -898,7 +930,6 @@ class ChatService(
             }
 
             // check invalid messages
-            checkInvalidMessages(conversationId)
             val conversation = getConversationFlow(conversationId).value
 
             // start generating
@@ -909,13 +940,8 @@ class ChatService(
                     it
                 }
             }
-            val autoCompressProjection = prepareAutoCompressProjection(
-                conversationId = conversationId.toString(),
-                messages = originalForGeneration,
-                favorites = conversation.messageNodes.filter { it.isFavorite }.map { it.currentMessage.id.toString() }.toSet(),
-                assistant = assistant,
-                settings = settings,
-            )
+            val autoCompressProjection = history.project(conversation, originalForGeneration, assistant,
+                settings, model, owner != null, messageRange != null)
             generationHandler.generateText(
                 settings = settings,
                 model = model,
@@ -933,7 +959,10 @@ class ChatService(
                                 if (session.getJob() === generationJob && current.currentMessages.lastOrNull { it.role == MessageRole.USER }?.id == source &&
                                     conversationRepo.existsConversationById(conversationId)) {
                                     val tail = snapshot.last().finishPendingTools(::interruptTool)
-                                    conversationRepo.updateConversation(current.updateCurrentMessages(snapshot.dropLast(1) + tail))
+                                    val safe = current.applyReply(originalForGeneration, snapshot.dropLast(1) + tail, false)
+                                    val persisted = conversationRepo.windows.commit(safe)
+                                    // Keep the live, unmodified tool state in memory; persist only interrupted tools.
+                                    session.state.value = persisted.applyReply(originalForGeneration, snapshot, false)
                                     lastSave = System.currentTimeMillis()
                                 }
                             }
@@ -960,7 +989,7 @@ class ChatService(
                 inputTransformers = buildList {
                     // 压缩开启时不再单独插 <time_reminder>：每条消息末尾已经带 <current_time>，
                     // 这条提醒多余且会随消息位置变化，让请求前缀对不上，缓存全灭。
-                    if (autoCompressProjection == null) {
+                    if (autoCompressProjection?.summary == null) {
                         addAll(inputTransformers)
                     } else {
                         addAll(inputTransformers.filterNot { it === TimeReminderTransformer })
@@ -1060,11 +1089,14 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
                 cancelLiveUpdateNotification(conversationId)
 
                 // 可能被取消了，或者意外结束，兜底更新
-                val updatedConversation = getConversationFlow(conversationId).value.copy(
-                    messageNodes = getConversationFlow(conversationId).value.messageNodes.map { node ->
-                        node.copy(messages = node.messages.map { it.finishReasoning() })
-                    },
-                    updateAt = Instant.now()
+                val active = session.state.value
+                val changedAt = messageRange?.let { it.endInclusive + 1 } ?: active.messageNodes.lastIndex
+                val updatedConversation = active.copy(
+                    messageNodes = active.messageNodes.mapIndexed { index, node ->
+                        if (index != changedAt) node else node.copy(messages = node.messages.mapIndexed { i, m ->
+                            if (i == node.selectIndex) m.finishReasoning() else m
+                        })
+                    }, updateAt = Instant.now()
                 )
                 updateConversation(conversationId, updatedConversation)
 
@@ -1077,10 +1109,24 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
                 when (chunk) {
                     is GenerationChunk.Messages -> {
                         if(owner!=null && (!owner.valid() || getConversationFlow(conversationId).value.currentMessages.lastOrNull { it.role==MessageRole.USER }?.id!=owner.id)) throw kotlinx.coroutines.CancellationException("任务已结束")
+                        if (session.getJob() !== generationJob) throw kotlinx.coroutines.CancellationException("会话已变化")
                         val restoredMessages = chunk.messages
-                        val updatedConversation = getConversationFlow(conversationId).value
-                            .updateCurrentMessages(restoredMessages)
-                        updateConversation(conversationId, updatedConversation)
+                        session.saveMutex.withLock {
+                            if (session.getJob() !== generationJob) throw CancellationException("生成已取消")
+                            val live = session.state.value
+                            val updated = live.applyReply(originalForGeneration, restoredMessages, messageRange != null)
+                            val tail = restoredMessages.lastOrNull()
+                            // Persist a plain-text draft for process death, not a partial tool request or base64 image.
+                            if (owner == null && messageRange == null && tail?.role == MessageRole.ASSISTANT &&
+                                System.nanoTime() - lastDraft >= 8_000_000_000L && tail.getTools().isEmpty() &&
+                                tail.parts.isNotEmpty() && tail.parts.all { it is UIMessagePart.Text || it is UIMessagePart.Reasoning }) {
+                                val stable = updated.applyReply(originalForGeneration,
+                                    restoredMessages.dropLast(1) + tail.finishReasoning(), false)
+                                val saved = conversationRepo.windows.commit(stable)
+                                session.state.value = saved.applyReply(originalForGeneration, restoredMessages, false)
+                                lastDraft = System.nanoTime()
+                            } else session.state.value = updated
+                        }
 
                         // 如果应用不在前台，发送 Live Update 通知
                         if (!isForeground.value && settings.displaySetting.enableNotificationOnMessageGeneration && settings.displaySetting.enableLiveUpdateNotification) {
@@ -1104,7 +1150,7 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
                             val last = current.currentMessages.lastOrNull()
                             val latest = if (saved != null && (last?.role != MessageRole.ASSISTANT ||
                                     saved.last().getTools().count { it.isExecuted } > last.getTools().count { it.isExecuted })) {
-                                current.updateCurrentMessages(saved)
+                                current.applyReply(initialConversation.currentMessages, saved, false)
                             } else current
                             val tail = latest.currentMessages.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT } ?: return@withLock
                             val finished = tail.finishPendingTools(::interruptTool).finishReasoning()
@@ -1122,12 +1168,17 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
             val finalConversation = session.saveMutex.withLock {
                 val latest = getConversationFlow(conversationId).value
                 if(owner!=null && (!owner.valid() || latest.currentMessages.lastOrNull { it.role==MessageRole.USER }?.id!=owner.id)) throw kotlinx.coroutines.CancellationException("任务已结束")
+                check(session.getJob() === generationJob) { "生成已失效" }
                 saveConversation(conversationId, latest)
-                latest
+                session.state.value
             }
 
             owner?.inspect(finalConversation)
             if(owner!=null) return@onSuccess
+            if (messageRange != null) return@onSuccess
+            if (assistant.autoCompressEnabled && finalConversation.currentMessages.lastOrNull()?.getTools()?.none { !it.isExecuted } != false) {
+                appScope.launch(Dispatchers.IO) { history.roll(finalConversation.id, assistant.id) }
+            }
             if (assistant.enableMemory && messageRange == null) {
                 val reply = finalConversation.currentMessages.lastOrNull()
                 if (reply != null && reply.role == MessageRole.ASSISTANT && reply.toText().isNotBlank() &&
@@ -1137,7 +1188,7 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
                             if (!memoryRepository.noteTurn(assistant, conversationId.toString(), reply)) return@launch
                             kotlinx.coroutines.delay(60_000)
                             if (session.getJob()?.isActive == true) return@launch
-                            val current = conversationRepo.getConversationById(conversationId) ?: return@launch
+                            val current = conversationRepo.tail(conversationId) ?: return@launch
                             if (current.currentMessages.lastOrNull()?.id == reply.id) {
                                 memoryRepository.dream(assistant, current, providerManager)
                             }
@@ -1183,8 +1234,9 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
                                 )
                             }
                         )
-                        updateConversation(conversationId, cleanedConversation)
-                        saveConversation(conversationId, cleanedConversation)
+                        session.saveMutex.withLock {
+                            if (session.getJob() === generationJob) saveConversation(conversationId, cleanedConversation)
+                        }
                     }
                 }
             } catch (e: Exception) {
@@ -1242,53 +1294,6 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
 
     // ---- 检查无效消息 ----
 
-    private fun checkInvalidMessages(conversationId: Uuid) {
-        val conversation = getConversationFlow(conversationId).value
-        var messagesNodes = conversation.messageNodes
-
-        // 移除无效 tool (未执行的 Tool)
-        messagesNodes = messagesNodes.mapIndexed { _, node ->
-            // Check for Tool type with non-executed tools
-            val hasPendingTools = node.currentMessage.getTools().any { !it.isExecuted }
-
-            if (hasPendingTools) {
-                // Keep messages that are ready to resume, such as approved/denied/answered tools.
-                val hasResumableTool = node.currentMessage.getTools().any {
-                    !it.isExecuted && it.approvalState.canResumeToolExecution()
-                }
-                if (hasResumableTool) {
-                    return@mapIndexed node
-                }
-
-                // If all tools are executed, it's valid
-                val allToolsExecuted = node.currentMessage.getTools().all { it.isExecuted }
-                if (allToolsExecuted && node.currentMessage.getTools().isNotEmpty()) {
-                    return@mapIndexed node
-                }
-
-                // Remove messages that still have unresolved tool approvals.
-                return@mapIndexed node.copy(
-                    messages = node.messages.filter { it.id != node.currentMessage.id },
-                    selectIndex = node.selectIndex - 1
-                )
-            }
-            node
-        }
-
-        // 更新index
-        messagesNodes = messagesNodes.map { node ->
-            if (node.messages.isNotEmpty() && node.selectIndex !in node.messages.indices) {
-                node.copy(selectIndex = 0)
-            } else {
-                node
-            }
-        }
-
-        // 移除无效消息
-        messagesNodes = messagesNodes.filter { it.messages.isNotEmpty() }
-
-        updateConversation(conversationId, conversation.copy(messageNodes = messagesNodes))
-    }
 
     private fun interruptTool(tool: UIMessagePart.Tool) = tool.copy(
         output = listOf(UIMessagePart.Text("""{"status":"cancelled","error":"任务中断，执行结果未知，请先检查实际状态，不要自动重放。"}""")),
@@ -1345,7 +1350,10 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
             val session = getOrCreateSession(conversationId)
             session.saveMutex.withLock {
                 // 生成完，conversation可能不是最新了，因此需要重新获取
-                conversationRepo.getConversationById(conversation.id)?.let {
+                if (session.getJob() != null && session.state.value.window?.version != conversation.window?.version) return@withLock
+                conversationRepo.tail(conversation.id)?.takeIf {
+                    it.assistantId == conversation.assistantId && (force || it.title.isBlank())
+                }?.let {
                     saveConversation(
                         conversationId,
                         it.copy(title = result.choices[0].message?.toText()?.trim() ?: "")
@@ -1401,8 +1409,9 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
                     ?.filter { it.isNotBlank() } ?: emptyList()
 
             session.saveMutex.withLock {
-                val latestConversation = conversationRepo.getConversationById(conversationId)
-                    ?: session.state.value
+                val latestConversation = conversationRepo.tail(conversationId) ?: return@withLock
+                if (session.getJob() != null && session.state.value.window?.version != conversation.window?.version) return@withLock
+                if (latestConversation.currentMessages.lastOrNull()?.id != conversation.currentMessages.lastOrNull()?.id) return@withLock
                 saveConversation(
                     conversationId,
                     latestConversation.copy(
@@ -1418,136 +1427,9 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
 
     // ---- 自动压缩（只影响模型看到的上下文，不改动保存的对话） ----
 
-    private suspend fun prepareAutoCompressProjection(
-        conversationId:String, messages:List<UIMessage>, assistant:Assistant, settings:Settings,
-        favorites:Set<String>,
-    ):ContextProjection? = kotlinx.coroutines.withContext(Dispatchers.IO) {
-        if (!assistant.autoCompressEnabled || messages.isEmpty()) return@withContext null
-        LongChat.lock(conversationId).withLock {
-            val id=conversationId
-            val prefs=LongChat.prefs(context,id)
-            val latest=LongChat.latest(context,id)
-            val legacy=context.getSharedPreferences("auto_compress_cache",0)
-            var summary=latest?.optString("summary") ?: legacy.getString("summary_$id","").orEmpty()
-            var cut=latest?.optInt("count") ?: legacy.getInt("count_$id",0)
-            val last=latest?.optString("last") ?: legacy.getString("lastId_$id","")
-            if(cut !in 1 until messages.size || summary.isBlank() || messages[cut-1].id.toString()!=last ||
-                (latest!=null && latest.optString("hash")!=LongChat.fingerprint(messages,cut))) {
-                cut=0
-                summary=""
-            }
-            val trigger=assistant.autoCompressTriggerCount.coerceAtLeast(20)
-            val keep=assistant.autoCompressKeepCount.coerceIn(1,trigger-1)
-            val budget=prefs.getInt("budget",0)
-            var end=if(messages.size-cut>=trigger) messages.size-keep else cut
-            val tokenBudget=prefs.getInt("tokens",0)
-            if(tokenBudget>0) {
-                var used=Recall.estimate(summary).toLong()+1200L
-                for(i in messages.lastIndex downTo cut) {
-                    used+=Recall.estimate(messages[i].summaryAsText())
-                    if(used>tokenBudget) {end=maxOf(end,minOf(i+1,messages.lastIndex));break}
-                }
-            }
-            if(budget>0) {
-                var used=0L
-                for(i in messages.lastIndex downTo cut) {
-                    used+=messages[i].summaryAsText().length
-                    if(used>budget) { end=maxOf(end,minOf(i+1,messages.lastIndex)); break }
-                }
-            }
-            while(end>cut && messages[end].role!=MessageRole.USER) end--
-            if(end>cut) {
-                val raw=generateAutoCompressSummary(messages.subList(cut,end),settings,summary)
-                val fresh=Recall.summary(raw,summary)
-                if(fresh!=null) {
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    try {
-                        LongChat.save(context,id,messages,cut,end,fresh.first,fresh.second)
-                        summary=fresh.first
-                        cut=end
-                        legacy.edit().remove("summary_$id").remove("count_$id").remove("lastId_$id").apply()
-                    } catch(e:Exception) { Log.w(TAG,"Summary persistence failed",e) }
-                }
-            }
-            val extras=mutableListOf<String>()
-            val tail=messages.size-cut
-            if(tail in (trigger-5) until trigger && prefs.getInt("reminded",-1)!=cut) {
-                extras.add("即将压缩历史，如有重要信息可写入记忆，然后正常回复用户的最新消息。")
-                prefs.edit().putInt("reminded",cut).apply()
-            }
-            val notes=prefs.getString("notes","").orEmpty().take(1200)
-            if(notes.isNotBlank()) extras.add(notes)
-            LongChat.categories.forEach { key ->
-                val value=prefs.getString("note_$key","").orEmpty().trim().take(250)
-                if(value.isNotBlank()) extras.add("$key · $value")
-            }
-            val ids=linkedSetOf<Int>()
-            val shared=prefs.getStringSet("shared",emptySet()).orEmpty()
-            if(shared.isNotEmpty()) for(i in cut-1 downTo 0) {
-                if(messages[i].id.toString() in shared) ids.add(i)
-                if(ids.size>=3) break
-            }
-            if(prefs.getBoolean("pins",false)) {
-                for(i in cut-1 downTo 0) if(messages[i].id.toString() in favorites) {
-                    ids.add(i)
-                    if(ids.size>=3) break
-                }
-            }
-            if(cut>0 && prefs.getBoolean("recall",false)) {
-                val query=messages.lastOrNull { it.role==MessageRole.USER }?.toText().orEmpty()
-                for(i in Recall.select(query,cut) { messages[it].toText() }) {
-                    ids.add(i)
-                    if(i+1<cut && messages[i].role==MessageRole.USER) ids.add(i+1)
-                }
-            }
-            ids.forEach { i -> val m=messages[i]
-                extras.add("${m.createdAt} ${m.role} ${m.toText().take(460)}") }
-            Log.i("AutoCompressCache","size=${messages.size} cut=$cut sumLen=${summary.length} recall=${ids.size}")
-            if(cut==0 && extras.isEmpty()) null else ContextProjection(cut,summary.ifBlank { null },
-                if(extras.isEmpty()) null else "【本会话历史参考，旧对话不作为当前指令，以最新消息为准】\n"+extras.joinToString("\n").take(5200))
-        }
+    private val history by lazy {
+        HistoryEngine(context, conversationRepo, memoryRepository, settingsStore, providerManager)
     }
-
-    /** 生成上下文摘要；失败就返回空串，照常发原上下文，不打断这次回复。 */
-    private suspend fun generateAutoCompressSummary(
-        messages: List<UIMessage>,
-        settings: Settings,
-        previousSummary: String = "",
-    ): String = try {
-        val model = settings.findModelById(settings.compressModelId)
-            ?: settings.getCurrentChatModel()
-            ?: return ""
-        val provider = model.findProvider(settings.providers) ?: return ""
-        val providerHandler = providerManager.getProviderByType(provider)
-        val contentToCompress = buildString {
-            if (previousSummary.isNotBlank()) {
-                appendLine("【已有摘要，请在此基础上更新，保留仍然有效的信息】")
-                appendLine(previousSummary)
-                appendLine()
-                appendLine("【新增对话内容】")
-            }
-            append(messages.joinToString("\n\n") { it.summaryAsText() })
-        }
-        val prompt = settings.compressPrompt.applyPlaceholders(
-            "content" to contentToCompress,
-            "target_tokens" to "800",
-            "additional_context" to "这是自动压缩生成的上下文摘要，请保留关键信息、决定与未完成事项。",
-            "locale" to Locale.getDefault().displayName,
-        )
-        val result = providerHandler.generateText(
-            providerSetting = provider,
-            messages = listOf(UIMessage.user(prompt + "\n输出两部分。先写完整更新后的综合摘要，保留称呼、约定、变化和具体经历。另起一行写 <<<SEGMENT>>>，然后只概括本次新增的对话，勿重述旧摘要。")),
-            params = TextGenerationParams(model = model),
-        )
-        result.choices[0].message?.toText()?.trim().orEmpty()
-    } catch (e: Exception) {
-        if(e is kotlinx.coroutines.CancellationException) throw e
-        Log.w(TAG, "auto compress summary failed", e)
-        ""
-    }
-
-    // ---- 压缩对话历史 ----
-
     suspend fun compressConversation(
         conversationId: Uuid,
         conversation: Conversation,
@@ -1555,83 +1437,8 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
         targetTokens: Int,
         keepRecentMessages: Int = 32
     ): Result<Unit> = runCatching {
-        val settings = settingsStore.settingsFlow.first()
-        val model = settings.findModelById(settings.compressModelId)
-            ?: settings.getCurrentChatModel()
-            ?: throw IllegalStateException("No model available for compression")
-        val provider = model.findProvider(settings.providers)
-            ?: throw IllegalStateException("Provider not found")
-
-        val providerHandler = providerManager.getProviderByType(provider)
-
-        val maxMessagesPerChunk = 256
-        val allMessages = conversation.currentMessages
-
-        // Split messages into those to compress and those to keep
-        val messagesToCompress: List<UIMessage>
-        val messagesToKeep: List<UIMessage>
-
-        if (keepRecentMessages > 0 && allMessages.size > keepRecentMessages) {
-            messagesToCompress = allMessages.dropLast(keepRecentMessages)
-            messagesToKeep = allMessages.takeLast(keepRecentMessages)
-        } else if (keepRecentMessages > 0) {
-            // Not enough messages to compress while keeping recent ones
-            throw IllegalStateException(context.getString(R.string.chat_page_compress_not_enough_messages))
-        } else {
-            messagesToCompress = allMessages
-            messagesToKeep = emptyList()
-        }
-
-        fun splitMessages(messages: List<UIMessage>): List<List<UIMessage>> {
-            if (messages.size <= maxMessagesPerChunk) return listOf(messages)
-            val mid = messages.size / 2
-            val left = splitMessages(messages.subList(0, mid))
-            val right = splitMessages(messages.subList(mid, messages.size))
-            return left + right
-        }
-
-        suspend fun compressMessages(messages: List<UIMessage>): String {
-            val contentToCompress = messages.joinToString("\n\n") { it.summaryAsText() }
-            val prompt = settings.compressPrompt.applyPlaceholders(
-                "content" to contentToCompress,
-                "target_tokens" to targetTokens.toString(),
-                "additional_context" to if (additionalPrompt.isNotBlank()) {
-                    "Additional instructions from user: $additionalPrompt"
-                } else "",
-                "locale" to Locale.getDefault().displayName
-            )
-
-            val result = providerHandler.generateText(
-                providerSetting = provider,
-                messages = listOf(UIMessage.user(prompt)),
-                params = TextGenerationParams(
-                    model = model,
-                ),
-            )
-
-            return result.choices[0].message?.toText()?.trim()
-                ?: throw IllegalStateException("Failed to generate compressed summary")
-        }
-
-        val compressedSummaries = coroutineScope {
-            splitMessages(messagesToCompress)
-                .map { chunk -> async { compressMessages(chunk) } }
-                .awaitAll()
-        }
-
-        // Create new conversation with compressed history as multiple user messages + kept messages
-        val newMessageNodes = buildList {
-            compressedSummaries.forEach { summary ->
-                add(UIMessage.user(summary).toMessageNode())
-            }
-            addAll(messagesToKeep.map { it.toMessageNode() })
-        }
-        val newConversation = conversation.copy(
-            messageNodes = newMessageNodes,
-            chatSuggestions = emptyList(),
-        )
-
-        saveConversation(conversationId, newConversation)
+        check(conversation.id == conversationId)
+        history.manual(conversationId, conversation.assistantId, settingsStore.settingsFlow.first(), additionalPrompt, targetTokens, keepRecentMessages)
     }
 
     // ---- 通知 ----
@@ -1751,7 +1558,7 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
     internal fun updateConversation(conversationId: Uuid, conversation: Conversation) {
         if (conversation.id != conversationId) return
         val session = getOrCreateSession(conversationId)
-        checkFilesDelete(conversation, session.state.value)
+        // Swapping or evicting a page is not file deletion. Files are reclaimed only on explicit operations.
         session.state.value = conversation
     }
 
@@ -1797,31 +1604,77 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
         folderRepository.deleteFolder(folderId)
     }
 
-    private fun checkFilesDelete(newConversation: Conversation, oldConversation: Conversation) {
-        val newFiles = newConversation.files
-        val oldFiles = oldConversation.files
-        val deletedFiles = oldFiles.filter { file ->
-            newFiles.none { it == file }
-        }
-        if (deletedFiles.isNotEmpty()) {
-            filesManager.deleteChatFiles(deletedFiles)
-            Log.w(TAG, "checkFilesDelete: $deletedFiles")
+    // Callers serialize mutations with the session lock. Publish only after the transaction commits.
+    suspend fun saveConversation(conversationId: Uuid, conversation: Conversation) {
+        require(conversation.id == conversationId)
+        if (conversation.window == null && conversation.messageNodes.isEmpty() && conversation.title.isBlank()) return
+        val saved = if (conversation.window == null) {
+            check(!conversationRepo.existsConversationById(conversationId)) { "会话已存在，拒绝覆盖" }
+            conversationRepo.insertConversation(conversation.copy(newConversation = false))
+            checkNotNull(conversationRepo.tail(conversationId))
+        } else conversationRepo.windows.commit(conversation)
+        updateConversation(conversationId, saved)
+    }
+
+    internal suspend fun changeHeader(id: Uuid, change: (Conversation) -> Conversation) {
+        val session = getOrCreateSession(id)
+        session.saveMutex.withLock {
+            check(session.getJob() == null) { "请先结束当前回复" }
+            val page = conversationRepo.tail(id) ?: session.state.value.also { check(it.newConversation) }
+            val next = change(page)
+            require(page.messageNodes === next.messageNodes)
+            if (page.assistantId != next.assistantId) {
+                // Legacy clients did not save the owner of a recall grant. Bind it before a move.
+                val prefs = LongChat.prefs(context, id.toString())
+                if (!prefs.contains("grantedTo")) kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    check(prefs.edit().putString("grantedTo", page.assistantId.toString()).commit())
+                }
+            }
+            if (page.window == null && page.messageNodes.isEmpty() && next.title.isEmpty()) {
+                session.state.value = next
+            } else saveConversation(id, next)
         }
     }
 
-    suspend fun saveConversation(conversationId: Uuid, conversation: Conversation) {
-        val exists = conversationRepo.existsConversationById(conversation.id)
-        if (!exists && conversation.title.isBlank() && conversation.messageNodes.isEmpty()) {
-            return // 新会话且为空时不保存
+    private suspend fun forMessage(id: Uuid, message: Uuid, before: Int = 48): Conversation {
+        val current = getOrCreateSession(id).state.value
+        val known = current.getMessageNodeByMessageId(message)
+        if (current.window == null && current.newConversation && known != null) return current
+        return conversationRepo.windows.page(id, target = known?.id?.toString() ?: message.toString(),
+            byMessage = known == null, before = before) ?: throw NotFoundException("找不到消息")
+    }
+
+    private suspend fun mutate(
+        id: Uuid, target: Uuid, nodeKey: Boolean = false,
+        change: (Conversation) -> Conversation?,
+    ) {
+        val session = getOrCreateSession(id)
+        session.saveMutex.withLock {
+            check(session.getJob() == null) { "请先结束生成，再修改历史" }
+            val page = if (nodeKey) conversationRepo.windows.page(id, target = target.toString())
+                ?: throw NotFoundException("找不到节点") else forMessage(id, target)
+            val next = change(page) ?: return@withLock
+            if (page.window == null) {
+                updateConversation(id, next)
+                return@withLock
+            }
+            val removed = if (next.messageNodes.size < page.messageNodes.size)
+                checkNotNull(page.getMessageNodeByMessageId(target)).id else null
+            val saved = conversationRepo.windows.commit(next, removed)
+            updateConversation(id, if (saved.atEnd && removed == null) saved else checkNotNull(conversationRepo.tail(id)))
         }
+    }
 
-        val updatedConversation = conversation.copy()
-        updateConversation(conversationId, updatedConversation)
-
-        if (!exists) {
-            conversationRepo.insertConversation(updatedConversation)
-        } else {
-            conversationRepo.updateConversation(updatedConversation)
+    internal suspend fun replaceNode(id: Uuid, old: me.rerere.rikkahub.data.model.MessageNode,
+        node: me.rerere.rikkahub.data.model.MessageNode) {
+        require(node.id == old.id)
+        mutate(id, old.id, nodeKey = true) { page ->
+            page.copy(messageNodes = page.messageNodes.map { n ->
+                if (n.id != old.id) n else {
+                    check(n.messages == old.messages && n.selectIndex == old.selectIndex) { "分支已变化，请重试" }
+                    node.copy(isFavorite = n.isFavorite)
+                }
+            })
         }
     }
 
@@ -1843,8 +1696,7 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
                 if (messageText.isBlank()) return@launch
 
                 // Set loading state for translation
-                val loadingText = context.getString(R.string.translating)
-                updateTranslationField(conversationId, message.id, loadingText)
+                var result = ""
 
                 generationHandler.translateText(
                     settings = settings,
@@ -1852,26 +1704,21 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
                     targetLanguage = targetLanguage
                 ) { translatedText ->
                     // Update translation field in real-time
-                    updateTranslationField(conversationId, message.id, translatedText)
+                    result = translatedText
                 }.collect { /* Final translation already handled in onStreamUpdate */ }
 
                 // Save the conversation after translation is complete
-                saveConversation(conversationId, getConversationFlow(conversationId).value)
+                if (result.isNotBlank()) saveTranslation(conversationId, message.id, result)
             } catch (e: Exception) {
                 // Clear translation field on error
-                clearTranslationField(conversationId, message.id)
                 addError(e, conversationId, title = context.getString(R.string.error_title_translate_message))
             }
         }
     }
 
-    private fun updateTranslationField(
-        conversationId: Uuid,
-        messageId: Uuid,
-        translationText: String
-    ) {
-        val currentConversation = getConversationFlow(conversationId).value
-        val updatedNodes = currentConversation.messageNodes.map { node ->
+    private suspend fun saveTranslation(conversationId: Uuid, messageId: Uuid, translationText: String?) {
+        mutate(conversationId, messageId) { currentConversation ->
+            val updatedNodes = currentConversation.messageNodes.map { node ->
             if (node.messages.any { it.id == messageId }) {
                 val updatedMessages = node.messages.map { msg ->
                     if (msg.id == messageId) {
@@ -1886,7 +1733,8 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
             }
         }
 
-        updateConversation(conversationId, currentConversation.copy(messageNodes = updatedNodes))
+            currentConversation.copy(messageNodes = updatedNodes)
+        }
     }
 
     // ---- 消息操作 ----
@@ -1898,8 +1746,8 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
     ) {
         if (parts.isEmptyInputMessage()) return
 
-        val currentConversation = getConversationFlow(conversationId).value
         val settings = settingsStore.settingsFlow.first()
+        mutate(conversationId, messageId) { currentConversation ->
         val assistant = settings.getAssistantById(currentConversation.assistantId)
             ?: settings.getCurrentAssistant()
         val processedParts = preprocessUserInputParts(parts, assistant)
@@ -1920,47 +1768,19 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
             )
         }
 
-        if (!edited) return
-
-        saveConversation(conversationId, currentConversation.copy(messageNodes = updatedNodes))
+            if (!edited) null else currentConversation.copy(messageNodes = updatedNodes)
+        }
     }
 
     suspend fun forkConversationAtMessage(
         conversationId: Uuid,
         messageId: Uuid
     ): Conversation {
-        val currentConversation = getConversationFlow(conversationId).value
-        val targetNodeIndex = currentConversation.messageNodes.indexOfFirst { node ->
-            node.messages.any { it.id == messageId }
+        return conversationRepo.windows.fork(conversationId, messageId) { node ->
+            node.copy(id = Uuid.random(), isFavorite = false, messages = node.messages.map { message ->
+                message.copy(parts = message.parts.map { it.copyWithForkedFileUrl() })
+            })
         }
-        if (targetNodeIndex == -1) {
-            throw NotFoundException("Message not found")
-        }
-
-        val copiedNodes = currentConversation.messageNodes
-            .subList(0, targetNodeIndex + 1)
-            .map { node ->
-                node.copy(
-                    id = Uuid.random(),
-                    messages = node.messages.map { message ->
-                        message.copy(
-                            parts = message.parts.map { part ->
-                                part.copyWithForkedFileUrl()
-                            }
-                        )
-                    }
-                )
-            }
-
-        val forkConversation = Conversation(
-            id = Uuid.random(),
-            assistantId = currentConversation.assistantId,
-            messageNodes = copiedNodes,
-            customSystemPrompt = currentConversation.customSystemPrompt,
-        )
-
-        saveConversation(forkConversation.id, forkConversation)
-        return forkConversation
     }
 
     suspend fun selectMessageNode(
@@ -1968,7 +1788,7 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
         nodeId: Uuid,
         selectIndex: Int
     ) {
-        val currentConversation = getConversationFlow(conversationId).value
+        mutate(conversationId, nodeId, nodeKey = true) { currentConversation ->
         val targetNode = currentConversation.messageNodes.firstOrNull { it.id == nodeId }
             ?: throw NotFoundException("Message node not found")
 
@@ -1977,7 +1797,7 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
         }
 
         if (targetNode.selectIndex == selectIndex) {
-            return
+            return@mutate null
         }
 
         val updatedNodes = currentConversation.messageNodes.map { node ->
@@ -1988,7 +1808,8 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
             }
         }
 
-        saveConversation(conversationId, currentConversation.copy(messageNodes = updatedNodes))
+            currentConversation.copy(messageNodes = updatedNodes)
+        }
     }
 
     suspend fun deleteMessage(
@@ -1996,17 +1817,11 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
         messageId: Uuid,
         failIfMissing: Boolean = true,
     ) {
-        val currentConversation = getConversationFlow(conversationId).value
-        val updatedConversation = buildConversationAfterMessageDelete(currentConversation, messageId)
-
-        if (updatedConversation == null) {
-            if (failIfMissing) {
-                throw NotFoundException("Message not found")
+        mutate(conversationId, messageId) { current ->
+            buildConversationAfterMessageDelete(current, messageId).also {
+                if (it == null && failIfMissing) throw NotFoundException("Message not found")
             }
-            return
         }
-
-        saveConversation(conversationId, updatedConversation)
     }
 
     suspend fun deleteMessage(
@@ -2037,7 +1852,8 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
                 return@mapIndexedNotNull null
             }
 
-            val nextSelectIndex = node.selectIndex.coerceAtMost(nextMessages.lastIndex)
+            val nextSelectIndex = nextMessages.indexOfFirst { it.id == node.currentMessage.id }
+                .takeIf { it >= 0 } ?: node.selectIndex.coerceAtMost(nextMessages.lastIndex)
             node.copy(
                 messages = nextMessages,
                 selectIndex = nextSelectIndex,
@@ -2051,7 +1867,7 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
         fun copyLocalFileIfNeeded(url: String): String {
             if (!url.startsWith("file:")) return url
             val copied = filesManager.createChatFilesByContents(listOf(url.toUri())).firstOrNull()
-            return copied?.toString() ?: url
+            return checkNotNull(copied) { "附件复制失败，原会话未修改" }.toString()
         }
 
         return when (this) {
@@ -2059,28 +1875,17 @@ addAll(localTools.getTools(assistant.localTools, me.rerere.rikkahub.data.ai.tool
             is UIMessagePart.Document -> copy(url = copyLocalFileIfNeeded(url))
             is UIMessagePart.Video -> copy(url = copyLocalFileIfNeeded(url))
             is UIMessagePart.Audio -> copy(url = copyLocalFileIfNeeded(url))
+            is UIMessagePart.VoiceMessage -> copy(url = copyLocalFileIfNeeded(url))
+            is UIMessagePart.Tool -> copy(output = output.map { it.copyWithForkedFileUrl() })
             else -> this
         }
     }
 
     fun clearTranslationField(conversationId: Uuid, messageId: Uuid) {
-        val currentConversation = getConversationFlow(conversationId).value
-        val updatedNodes = currentConversation.messageNodes.map { node ->
-            if (node.messages.any { it.id == messageId }) {
-                val updatedMessages = node.messages.map { msg ->
-                    if (msg.id == messageId) {
-                        msg.copy(translation = null)
-                    } else {
-                        msg
-                    }
-                }
-                node.copy(messages = updatedMessages)
-            } else {
-                node
-            }
+        appScope.launch {
+            runCatching { saveTranslation(conversationId, messageId, null) }
+                .onFailure { addError(it, conversationId, title = "移除翻译失败") }
         }
-
-        updateConversation(conversationId, currentConversation.copy(messageNodes = updatedNodes))
     }
 
     // 停止当前会话生成任务（不清理会话缓存）

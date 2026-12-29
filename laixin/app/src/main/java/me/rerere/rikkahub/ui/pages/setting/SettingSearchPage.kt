@@ -414,7 +414,7 @@ private fun CommonOptions(
 }
 
 /** Keep the selected provider by stable ID, not by the obsolete row position. */
-private fun me.rerere.rikkahub.data.datastore.Settings.withSearchList(next: List<SearchServiceOptions>):
+internal fun me.rerere.rikkahub.data.datastore.Settings.withSearchList(next: List<SearchServiceOptions>):
     me.rerere.rikkahub.data.datastore.Settings {
     val current = searchServices.getOrNull(searchServiceSelected)?.id
     val index = next.indexOfFirst { it.id == current }

@@ -105,7 +105,7 @@ fun SettingSearchDetailPage(
                             onClick = {
                                 val newServices = settings.searchServices.toMutableList()
                                 newServices.removeAt(serviceIndex)
-                                vm.updateSettings(settings.copy(searchServices = newServices))
+                                vm.updateSettings(settings.withSearchList(newServices))
                                 nav.popBackStack()
                             }
                         ) {

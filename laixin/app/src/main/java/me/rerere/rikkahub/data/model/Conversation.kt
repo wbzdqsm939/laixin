@@ -36,8 +36,13 @@ data class Conversation(
     // 所属文件夹（助手内分组），null 表示未归入任何文件夹
     val folderId: Uuid? = null,
     @Transient
-    val newConversation: Boolean = false
+    val newConversation: Boolean = false,
+    // Only a repository-issued snapshot can authorize a partial write. Never serialized.
+    @Transient val window: StoredWindow? = null,
 ) {
+    val totalNodes: Int get() = window?.let { it.total - it.base.size + messageNodes.size } ?: messageNodes.size
+    val offset: Int get() = window?.start ?: 0
+    val atEnd: Boolean get() = offset + messageNodes.size == totalNodes
     val files: List<Uri>
         get() = messageNodes
             .flatMap { node -> node.messages.flatMap { it.parts } }
@@ -64,6 +69,7 @@ data class Conversation(
         val newNodes = this.messageNodes.toMutableList()
 
         messages.forEachIndexed { index, message ->
+            if (newNodes.getOrNull(index)?.currentMessage == message) return@forEachIndexed
             val node = newNodes
                 .getOrElse(index) { message.toMessageNode() }
 

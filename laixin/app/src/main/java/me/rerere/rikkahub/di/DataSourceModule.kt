@@ -66,6 +66,16 @@ internal fun buildAppDatabase(context: Context, name: String, importing: Boolean
             }
 
             override fun onOpen(db: SupportSQLiteDatabase) {
+                // Auxiliary data only. Never recreate the source tables or reset a restored database.
+                if (!importing) {
+                    db.execSQL("CREATE INDEX IF NOT EXISTS inkwell_chat_position ON message_node(conversation_id,node_index,id)")
+                    db.execSQL("""CREATE TABLE IF NOT EXISTS inkwell_revision(
+                        chat TEXT PRIMARY KEY REFERENCES conversationentity(id) ON DELETE CASCADE,
+                        version TEXT NOT NULL, epoch TEXT NOT NULL, total INTEGER NOT NULL)""")
+                    db.execSQL("""CREATE TABLE IF NOT EXISTS inkwell_search_rows(
+                        node TEXT NOT NULL, search_row INTEGER PRIMARY KEY)""")
+                    db.execSQL("CREATE INDEX IF NOT EXISTS inkwell_search_by_node ON inkwell_search_rows(node)")
+                }
                 val dictDir = SimpleDictManager.extractDict(context)
                 val cursor = db.query("SELECT jieba_dict(?)", arrayOf(dictDir.absolutePath))
                 cursor.use {

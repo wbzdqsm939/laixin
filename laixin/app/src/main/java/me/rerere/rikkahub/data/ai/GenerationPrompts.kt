@@ -38,7 +38,7 @@ internal suspend fun buildRecentChatsPrompt(
     assistant: Assistant,
     conversationRepo: ConversationRepository
 ): String {
-    val recentConversations = conversationRepo.getRecentConversations(
+    val recentConversations = conversationRepo.recentHeaders(
         assistantId = assistant.id,
         limit = 10,
     )

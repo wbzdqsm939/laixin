@@ -44,8 +44,8 @@ fun CompressContextDialog(
     var additionalPrompt by remember { mutableStateOf("") }
     var selectedTokens by remember { mutableIntStateOf(2000) }
     var keepRecentMessages by remember { mutableIntStateOf(32) }
-    val tokenOptions = listOf(500, 1000, 2000, 4000)
-    val keepRecentOptions = listOf(0, 16, 32, 64)
+    val tokenOptions = listOf(500, 1000, 2000, 3000)
+    val keepRecentOptions = listOf(1, 16, 32, 64)
     var currentJob by remember { mutableStateOf<Job?>(null) }
     val isLoading = currentJob?.isActive == true
 
@@ -85,7 +85,7 @@ fun CompressContextDialog(
                         Text(stringResource(R.string.chat_page_compressing))
                     }
                 } else {
-                    Text(stringResource(R.string.chat_page_compress_context_desc))
+                    Text("每次按容量整理下一段，最多 96 条。摘要供后续对话参考，不替换消息；长记录可分次整理。")
 
                     // Token size selector
                     Text(
@@ -147,7 +147,7 @@ fun CompressContextDialog(
 
                     // Warning text
                     Text(
-                        text = stringResource(R.string.chat_page_compress_warning),
+                        text = "会把待整理的内容发给摘要模型，可能产生费用。手动摘要不依赖自动压缩开关。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
                     )

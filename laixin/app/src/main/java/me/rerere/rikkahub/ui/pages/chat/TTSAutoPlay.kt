@@ -24,8 +24,8 @@ fun TTSAutoPlay(vm: ChatVM, setting: Settings, conversation: Conversation) {
     val updatedSetting by rememberUpdatedState(setting)
     LaunchedEffect(Unit) {
         vm.generationDoneFlow.collect { conversationId ->
-            if (updatedSetting.displaySetting.autoPlayTTSAfterGeneration) {
-                val lastMessage = currentConversation.currentMessages.lastOrNull()
+            if (conversationId == currentConversation.id && updatedSetting.displaySetting.autoPlayTTSAfterGeneration) {
+                val lastMessage = vm.conversation.value.currentMessages.lastOrNull()
                 if (lastMessage != null && lastMessage.role == MessageRole.ASSISTANT) {
                     val text = lastMessage.toText()
                     val textToSpeak = if (updatedSetting.displaySetting.ttsOnlyReadQuoted) {

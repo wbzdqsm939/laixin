@@ -71,7 +71,9 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
     val snackbarHostState = remember { SnackbarHostState() }
     var showDeleteAllDialog by remember { mutableStateOf(false) }
 
-    val conversations by vm.conversations.collectAsStateWithLifecycle()
+    val allChats by vm.conversations.collectAsStateWithLifecycle()
+    var hidden by remember { mutableStateOf(emptySet<kotlin.uuid.Uuid>()) }
+    val conversations = allChats.filterNot { it.id in hidden }
 
     Scaffold(
         topBar = {
@@ -121,16 +123,21 @@ fun HistoryPage(vm: HistoryVM = koinViewModel()) {
                     },
                     onDelete = {
                         scope.launch {
-                            // 先获取完整的对话数据（包含 messageNodes），用于撤销恢复
-                            val fullConversation = vm.getFullConversation(conversation.id) ?: conversation
-                            vm.deleteConversation(conversation)
+                            // Delay destructive work until the undo window has elapsed.
+                            hidden = hidden + conversation.id
                             val result = snackbarHostState.showSnackbar(
                                 message = snackMessageDeleted,
                                 actionLabel = snackMessageUndo,
                                 withDismissAction = true,
+                                duration = androidx.compose.material3.SnackbarDuration.Long,
                             )
                             if (result == SnackbarResult.ActionPerformed) {
-                                vm.restoreConversation(fullConversation)
+                                hidden = hidden - conversation.id
+                            } else {
+                                if (!vm.deleteAfterUndo(conversation)) {
+                                    hidden = hidden - conversation.id
+                                    snackbarHostState.showSnackbar("未完成删除，请检查会话是否有变化")
+                                }
                             }
                         }
                     },

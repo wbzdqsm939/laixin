@@ -571,10 +571,10 @@ class GenerationHandler(
                 msg.copy(parts = msg.parts + UIMessagePart.Text("\n\n$recall"))
             } else msg
         }
-        val internalMessages = contextProjection?.inputLimit?.let { limit ->
-            me.rerere.rikkahub.service.PromptBudget.fit(enriched, tools, limit, summaryMessage?.id,
+        val internalMessages = contextProjection?.let { projection ->
+            me.rerere.rikkahub.service.PromptBudget.prepare(enriched, tools, projection.inputLimit, summaryMessage?.id,
                 messages.lastOrNull { it.role == MessageRole.USER }?.id,
-                contextProjection.reminder?.let { UIMessage.user(it) })
+                projection.reminder?.let { UIMessage.user(it) }, projection.report)
         } ?: enriched
         val originalMessages = messages
         var messages = if (continuation == null) originalMessages else
@@ -792,4 +792,5 @@ data class ContextProjection(
     val reminder: String? = null,
     val inputLimit: Int? = null,
     val prefix: List<UIMessage> = emptyList(),
+    val report: (String) -> Unit = {},
 )

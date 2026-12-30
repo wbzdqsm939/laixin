@@ -16,10 +16,32 @@ internal object PromptBudget {
     }
 
     fun input(capacity: Int, reply: Int?, userLimit: Int): Int {
+
         val reserve = reply?.takeIf { it > 0 } ?: minOf(4096, capacity / 4)
         val left = capacity - reserve - maxOf(128, capacity / 16)
         require(left > 0) { "回复预留超过模型容量，请检查模型容量和最大回复设置" }
         return minOf(left, userLimit.takeIf { it > 0 } ?: left)
+    }
+
+    fun protectedLimit(enabled: Boolean, total: Int, maxReply: Int?, reserved: Int, requested: Int): Int? {
+        if (!enabled) return null
+        return input(total, reserved.takeIf { it > 0 } ?: maxReply, requested)
+    }
+
+    fun prepare(messages: List<UIMessage>, tools: List<Tool>, limit: Int?, summaryId: kotlin.uuid.Uuid?,
+        inputId: kotlin.uuid.Uuid?, reference: UIMessage?, report: (String) -> Unit = {}): List<UIMessage> {
+        if (limit == null) {
+            if (reference == null || messages.any { it.id == reference.id }) return messages
+            val i = messages.indexOfLast { it.id == inputId }.takeIf { it >= 0 } ?: return messages
+            return messages.toMutableList().apply { add(i, reference) }
+        }
+        val fixed = messages.takeWhile { it.role == MessageRole.SYSTEM }.sumOf(::cost) + tools.sumOf {
+            32L + Recall.estimate(it.name) + Recall.estimate(it.description) + Recall.estimate(it.parameters()?.toString().orEmpty()) }
+        val now = messages.indexOfLast { it.id == inputId }.let { if (it < 0) 0L else messages.drop(it).sumOf(::cost) }
+        val material = (reference?.let(::cost) ?: 0L) + (messages.firstOrNull { it.id == summaryId }?.let(::cost) ?: 0L)
+        val history = messages.filterNot { it.role == MessageRole.SYSTEM || it.id == summaryId }.sumOf(::cost) - now
+        report("最近一次整理前估算 ${fixed+now+material+history} / $limit · 系统与工具 $fixed · 摘要和引用 $material · 近期历史 $history · 本轮（含注入记忆）$now")
+        return fit(messages, tools, limit, summaryId, inputId, reference)
     }
 
     private fun partCost(p: UIMessagePart): Long = when (p) {

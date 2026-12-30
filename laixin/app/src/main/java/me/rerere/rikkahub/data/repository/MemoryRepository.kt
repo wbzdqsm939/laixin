@@ -151,7 +151,7 @@ class MemoryRepository(private val db: AppDatabase, private val store: SettingsS
             return@withTransaction JsonArray(hits.map { codec.encodeToJsonElement(AssistantMemory.serializer(), it.reference()) })
         }
         check(options.write) { "此记忆库未允许 AI 写入" }
-        if (action in setOf("create", "edit", "merge")) require(content.length in 1..4000)
+        if (action in setOf("create", "edit", "merge")) require(content.length in 1..4000) { "记忆正文须为 1～4000 个字符，当前为 ${content.length} 个" }
         val from = assistant.name.ifBlank { assistant.id.toString().take(8) }
         val change = PageVersion(content, source = "AI · $from", chat = chat, at = System.currentTimeMillis(), author = assistant.id.toString())
         val result = if (action == "create") {
@@ -161,15 +161,16 @@ class MemoryRepository(private val db: AppDatabase, private val store: SettingsS
         } else {
             val item = book.get(requireNotNull(id))
             val old = item.now
-            require(!old.locked && !old.archived) { "记忆已锁定或归档" }
+            require(!old.locked) { "这条记忆已锁定，AI 不能修改" }
+            require(!old.archived) { "这条记忆已归档，AI 不能修改" }
             val next = when (action) {
                 "pin" -> { require(options.pin && !old.pinned); change.copy(text = old.text, pinned = true) }
-                "unpin" -> { require(options.pin && old.pinned && old.source.startsWith("AI")); change.copy(text = old.text) }
-                "edit" -> { require(book.canChange(item)); change.copy(pinned = old.pinned) }
-                "delete", "archive" -> { require(book.canChange(item)); change.copy(text = old.text, archived = true) }
+                "unpin" -> { require(options.pin && old.pinned && old.source.startsWith("AI")) { "只能在有常驻权限时取消 AI 自选的常驻" }; change.copy(text = old.text) }
+                "edit" -> { book.editContent(item, change) }
+                "delete", "archive" -> { require(book.canChange(item)) { "不允许归档该记忆，请检查修改权限和常驻来源" }; change.copy(text = old.text, archived = true) }
                 "merge" -> {
                     val other = book.get(requireNotNull(input["other_id"]?.jsonPrimitive?.intOrNull))
-                    require(other.id != id && book.canChange(item) && book.canChange(other) && !old.pinned && !other.now.pinned)
+                    require(other.id != id && book.canChange(item) && book.canChange(other) && !old.pinned && !other.now.pinned) { "只能合并两条不同且可修改的普通记忆" }
                     save(scope, other, other.page.changed(change.copy(text = other.now.text, archived = true, source = "AI 合并到 #$id")))
                     change.copy(source = "AI 合并 #${other.id} · $from")
                 }

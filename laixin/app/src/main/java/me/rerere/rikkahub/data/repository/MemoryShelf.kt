@@ -79,6 +79,17 @@ internal data class ShelfBook(val scope: String, val state: ShelfState, val entr
     val options get() = state.options
     val active get() = entries.filterNot { it.now.archived }
     fun get(id: Int) = entries.singleOrNull { it.id == id } ?: error("未找到本库的记忆")
+    // Editing the text never transfers ownership of a user's pin to the AI.
+    fun editContent(entry: ShelfEntry, revision: PageVersion): PageVersion {
+        require(options.write) { "此记忆库未允许 AI 写入" }
+        require(options.revise) { "此记忆库未允许 AI 修改已有记忆" }
+        val old = entry.now
+        require(!old.locked) { "这条记忆已锁定，AI 不能修改" }
+        require(!old.archived) { "这条记忆已归档，AI 不能修改" }
+        val manualPin = old.pinned && !old.source.startsWith("AI")
+        return revision.copy(pinned = old.pinned,
+            source = if (manualPin) "手动常驻 · ${revision.source}" else revision.source)
+    }
     fun canChange(entry: ShelfEntry) = options.write && options.revise && !entry.now.archived && !entry.now.locked &&
         (!entry.now.pinned || (options.pin && entry.now.source.startsWith("AI")))
     fun prompt(related: List<ShelfEntry>): List<AssistantMemory> = buildList {

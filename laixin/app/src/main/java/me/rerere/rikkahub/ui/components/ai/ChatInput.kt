@@ -200,6 +200,7 @@ fun ChatInput(
     var expand by remember { mutableStateOf(ExpandState.Collapsed) }
     var showInjectionSheet by remember { mutableStateOf(false) }
     var showCompressDialog by remember { mutableStateOf(false) }
+    var showLongChatPanel by remember(conversation.id, assistant.id, settings.getCurrentChatModel()?.id) { mutableStateOf(false) }
     fun dismissExpand() {
         expand = ExpandState.Collapsed
         showInjectionSheet = false
@@ -532,7 +533,7 @@ fun ChatInput(
     // Collapse when ime is visible
     val imeVisile = WindowInsets.isImeVisible
     LaunchedEffect(imeVisile, showInjectionSheet, showCompressDialog) {
-        if (imeVisile && !showInjectionSheet && !showCompressDialog) {
+        if (imeVisile && !showInjectionSheet && !showCompressDialog && !showLongChatPanel) {
             dismissExpand()
         }
     }
@@ -557,8 +558,14 @@ fun ChatInput(
         }
     }
     val voiceEnabled = onVoiceMessage != null && !isVoiceCallActive && !state.isEditing()
+    if (showLongChatPanel) {
+        androidx.compose.runtime.key(conversation.id, assistant.id, settings.getCurrentChatModel()?.id) {
+            LongChatDialog(conversation, assistant, onUpdateAssistant) { showLongChatPanel = false }
+        }
+    }
     val toolsPanel: @Composable () -> Unit = {
                         FilesPicker(
+                            openLongChat = { showLongChatPanel = true; dismissExpand() },
                             conversation = conversation,
                             state = state,
                             assistant = assistant,

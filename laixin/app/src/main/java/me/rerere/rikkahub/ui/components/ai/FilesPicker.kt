@@ -91,6 +91,7 @@ private class PanelEntry(val media: Boolean, val render: @Composable (Boolean) -
 
 @Composable
 internal fun FilesPicker(
+    openLongChat: () -> Unit,
     conversation: Conversation,
     assistant: Assistant,
     state: ChatInputState,
@@ -172,7 +173,7 @@ internal fun FilesPicker(
     }
     tool("permissions") { PermissionPanel(assistant, onUpdateAssistant) }
     tool("generate_image") { ChatImagePanel(assistant, onUpdateAssistant, onDismiss) }
-    tool("long_chat") { tile -> LongChatPanel(conversation, assistant, onUpdateAssistant, onDismiss, tile) }
+    tool("long_chat") { tile -> LongChatPanel(conversation, tile, openLongChat) }
     tool("work") { tile ->
         if (tile) TideTool(Glyph.Dots, "工作模式", assistant.workModeEnabled, toggleWork)
         else ListItem(

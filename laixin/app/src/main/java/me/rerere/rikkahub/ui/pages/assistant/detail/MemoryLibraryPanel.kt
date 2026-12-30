@@ -127,7 +127,7 @@ private fun LibrarySettings(book: ShelfBook, settings: Settings, update: ((Shelf
         Option("允许 AI 主动记忆", o.write, "通过聊天工具写入。手动锁定的条目、画像始终受保护。") { v -> update { it.copy(write = v) } }
         if (o.write) {
             Option("允许 AI 自选常驻", o.pin) { v -> update { it.copy(pin = v) } }
-            Option("允许 AI 修改、合并与归档", o.revise, "不会自动删除，手动固定的条目不会被改写。") { v -> update { it.copy(revise = v) } }
+            Option("允许 AI 修改、合并与归档", o.revise, "常驻不等于锁定。AI 可更新未锁定的常驻内容，但不能取消或归档你手动设置的常驻。要防止改写，请锁定该条。") { v -> update { it.copy(revise = v) } }
         }
         Option("记忆写入引导", o.guide, "默认引导 AI 用第一人称「我」记录经历，如实写下对话中表达过的感受和心情变化。仅在写入和自动整理记忆时生效，不改变聊天人设。") { v -> update { it.copy(guide = v) } }
         if (o.guide) {

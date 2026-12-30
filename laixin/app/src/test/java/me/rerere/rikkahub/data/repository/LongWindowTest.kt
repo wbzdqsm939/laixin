@@ -173,4 +173,21 @@ class LongWindowTest {
         assertNull(Recall.summary("last<<<SEGMENT>>>bad", "last"))
         assertEquals("ok" to "segment", Recall.summary("ok<<<SEGMENT>>>segment", "last"))
     }
+
+    @Test fun disabledBypassesAndPreservesReference() {
+        val limit=PromptBudget.protectedLimit(false,2048,100000,99999,1)
+        assertNull(limit)
+        for(n in listOf(80000,100000,150000,200000)) {
+            val big=UIMessage.user("字".repeat(n));val ref=UIMessage.user("授权资料")
+            val q=UIMessage.user("本轮");val tail=q.copy(role=MessageRole.ASSISTANT,id=Uuid.random())
+            assertEquals(listOf(big,ref,q,tail),PromptBudget.prepare(listOf(big,q,tail),emptyList(),limit,null,q.id,ref))
+            assertEquals(listOf(ref,big),PromptBudget.prepare(listOf(big),emptyList(),limit,null,big.id,ref))
+            assertThrows(IllegalStateException::class.java){PromptBudget.prepare(listOf(big),emptyList(),8000,null,big.id,null)}
+        }
+    }
+    @Test fun protectedBudgets() {
+        assertEquals(115904,PromptBudget.protectedLimit(true,128000,null,0,0))
+        assertEquals(150000,PromptBudget.protectedLimit(true,200000,null,5000,150000))
+        assertEquals(1870000,PromptBudget.protectedLimit(true,2000000,null,5000,2000000))
+    }
 }

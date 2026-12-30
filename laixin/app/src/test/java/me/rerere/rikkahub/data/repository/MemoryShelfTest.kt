@@ -66,6 +66,33 @@ class MemoryShelfTest {
         assertFalse(book(ShelfOptions(revise = false)).canChange(cake))
         assertTrue(book().canChange(cake)); assertTrue(runCatching { book().get(99) }.isFailure)
     }
+    @Test fun manualPinEditsPreserveOwnership() {
+        var row = item(77, "原文", pinned = true)
+        repeat(9) { i ->
+            val next = book(ShelfOptions(pin = false)).editContent(row, PageVersion("新版$i", source = "AI · 示例"))
+            val previous = row.now
+            row = ShelfCodec.entry(MemoryEntity(77, "a", ShelfCodec.encode(row.page.changed(next))))!!
+            assertTrue(row.now.pinned); assertEquals("新版$i",row.now.text)
+            assertFalse(row.now.source.startsWith("AI")); assertFalse(book().canChange(row))
+            assertEquals(previous, row.page.undo().now)
+        }
+    }
+    @Test fun pinDoesNotOverrideLocksOrPermissions() {
+        for (pin in listOf(false, true)) {
+            for (opts in listOf(ShelfOptions(write=false), ShelfOptions(revise=false))) {
+                assertThrows(IllegalArgumentException::class.java) { book(opts).editContent(item(77,"原文",pin),PageVersion("新版")) }
+            }
+            for (blocked in listOf(item(77,"原文",pin,locked=true),item(77,"原文",pin,archived=true))) {
+                assertThrows(IllegalArgumentException::class.java) { book().editContent(blocked,PageVersion("新版")) }
+            }
+        }
+    }
+    @Test fun aiPinAndRegularEditStayDistinct() {
+        val revision = PageVersion("更新",source="AI · 测试")
+        val ai = ShelfEntry(5,MemoryPage(revision.copy(pinned=true)))
+        assertEquals(revision.copy(pinned=true),book().editContent(ai,revision))
+        assertEquals(revision,book().editContent(cake,revision))
+    }
     @Test fun historyRoundTripAndUndo() {
         val next = cake.page.changed(PageVersion("新内容", source = "AI", chat = "chat1"))
         val row = MemoryEntity(2, "a", ShelfCodec.encode(next))
